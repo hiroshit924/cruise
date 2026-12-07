@@ -59,12 +59,82 @@ add_action('add_meta_boxes', function () {
     add_meta_box('c365_plan_settings', 'プラン料金・予約方法・じゃらんURL', 'c365_plan_fields', 'c365_plan');
 });
 
+add_action('add_meta_boxes_c365_plan', function ($post) {
+    if (!get_the_post_thumbnail_url($post) && function_exists('cruise_event_image')) {
+        add_meta_box('c365_plan_default_image', '現在のアイキャッチ画像（テーマ既定）', function ($plan) {
+            c365_plan_image_preview($plan->ID, 240);
+            echo '<p>「アイキャッチ画像」で画像を設定すると、この画像に代わって表示されます。</p>';
+        }, 'c365_plan', 'side');
+    }
+});
+
+add_filter('manage_c365_plan_posts_columns', function ($columns) {
+    $columns['c365_plan_image'] = 'アイキャッチ画像';
+    return $columns;
+});
+
+add_action('manage_c365_plan_posts_custom_column', function ($column, $id) {
+    if ($column === 'c365_plan_image') { c365_plan_image_preview($id, 96); }
+}, 10, 2);
+
+function c365_plan_image_preview($id, $width) {
+    $url = function_exists('cruise_event_image') ? cruise_event_image($id) : get_the_post_thumbnail_url($id, 'medium');
+    if (!$url) {
+        echo '—';
+        return;
+    }
+    printf('<img src="%s" alt="%s" width="%d" style="max-width:100%%;height:auto" loading="lazy">',
+        esc_url($url), esc_attr(get_the_title($id)), $width);
+}
+
 add_filter('post_row_actions', function ($actions, $post) {
     if ($post->post_type === 'c365_plan' && current_user_can('edit_post', $post->ID)) {
         $actions['c365_booking_settings'] = '<a href="' . esc_url(c365_plan_settings_url($post->ID)) . '">予約方法・じゃらんURL</a>';
+        $type = get_post_type_object('c365_plan');
+        if ($post->post_status !== 'trash' && current_user_can($type->cap->create_posts)) {
+            $url = add_query_arg(array('action' => 'c365_copy_plan', 'plan' => $post->ID), admin_url('admin-post.php'));
+            $url = wp_nonce_url($url, 'c365_copy_plan_' . $post->ID);
+            $actions['c365_copy_plan'] = '<a href="' . esc_url($url) . '">下書きにコピー</a>';
+        }
     }
     return $actions;
 }, 10, 2);
+
+add_action('admin_post_c365_copy_plan', function () {
+    $id = isset($_GET['plan']) && is_string($_GET['plan']) ? absint($_GET['plan']) : 0;
+    $source = $id ? get_post($id) : null;
+    if (!$source || $source->post_type !== 'c365_plan' || $source->post_status === 'trash') {
+        wp_die('コピー元のクルーズプランが見つかりません。', '', array('response' => 404));
+    }
+    $type = get_post_type_object('c365_plan');
+    if (!current_user_can('edit_post', $id) || !current_user_can($type->cap->create_posts)) {
+        wp_die('このプランをコピーする権限がありません。', '', array('response' => 403));
+    }
+    check_admin_referer('c365_copy_plan_' . $id);
+
+    $meta = array();
+    foreach (array('_c365_charter_price', '_c365_jalan_price', '_c365_schedule', '_c365_booking_mode', '_c365_jalan', '_c365_image', '_thumbnail_id') as $key) {
+        if (metadata_exists('post', $id, $key)) { $meta[$key] = get_post_meta($id, $key, true); }
+    }
+    list($meta['_c365_english_title'], $meta['_c365_english_description']) = c365_english_plan($source);
+
+    $copy = wp_insert_post(wp_slash(array(
+        'post_type' => 'c365_plan',
+        'post_status' => 'draft',
+        'post_author' => get_current_user_id(),
+        'post_title' => $source->post_title . '（コピー）',
+        'post_content' => $source->post_content,
+        'post_excerpt' => $source->post_excerpt,
+        'post_password' => $source->post_password,
+        'menu_order' => $source->menu_order,
+        'meta_input' => $meta,
+    )), true);
+    if (is_wp_error($copy)) {
+        wp_die('下書きを作成できませんでした。', '', array('response' => 500));
+    }
+    wp_safe_redirect(get_edit_post_link($copy, 'raw'));
+    exit;
+});
 
 function c365_plan_settings_url($plan = 0) {
     $args = array('post_type' => 'c365_plan', 'page' => 'c365-plan-booking');

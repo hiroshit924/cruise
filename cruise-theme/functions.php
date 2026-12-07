@@ -84,7 +84,8 @@ function cruise_page_url($slug) {
     return cruise_local_url($page ? get_permalink($page) : home_url('/' . $slug . '/'));
 }
 function cruise_event_image($id) {
-    if ($id && has_post_thumbnail($id)) { return get_the_post_thumbnail_url($id, 'large'); }
+    $thumbnail = $id ? get_the_post_thumbnail_url($id, 'large') : false;
+    if ($thumbnail) { return $thumbnail; }
     $name = $id ? get_post_meta($id, '_c365_image', true) : '';
     if (!in_array($name, array('private-cruise', 'dog-cruise', 'dog-night-cruise'), true)) { $name = 'hero'; }
     return get_template_directory_uri() . '/assets/' . $name . '.jpg';
