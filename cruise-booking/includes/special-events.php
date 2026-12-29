@@ -96,9 +96,40 @@ function c365_special_slot_choices($settings, $exclude_booking = 0) {
     return $slots;
 }
 
-function c365_special_code_matches($slot, $submitted) {
+function c365_special_short_code($code) {
+    return (bool) preg_match('/^C365[0-9]{2}$/D', $code);
+}
+
+function c365_special_issue_code($reserved_codes) {
+    $available = array();
+    for ($suffix = 0; $suffix < 100; $suffix++) {
+        $code = sprintf('C365%02d', $suffix);
+        if (!isset($reserved_codes[$code])) { $available[] = $code; }
+    }
+    return $available ? $available[random_int(0, count($available) - 1)] : null;
+}
+
+/** Called under the booking lock so both reservation endpoints share the failed-attempt count. */
+function c365_special_check_code($event, $slot, $submitted) {
     $code = $slot['invite_code'] ?? '';
-    return $code === '' || (is_string($submitted) && hash_equals($code, strtoupper(trim($submitted))));
+    if ($code === '') { return true; }
+    $invalid = new WP_Error('special_code', 'この出航枠の特別予約コードを確認してください。', 403);
+    $submitted = is_string($submitted) ? strtoupper(trim($submitted)) : '';
+    if ($submitted === '') { return $invalid; }
+    if (!c365_special_short_code($code)) { return hash_equals($code, $submitted) ? true : $invalid; }
+
+    $address = $_SERVER['REMOTE_ADDR'] ?? 'unknown';
+    $key = 'c365_code_' . hash_hmac('sha256', $event . ':' . $code . ':' . $address, wp_salt('nonce'));
+    $failures = (int) get_transient($key);
+    if ($failures >= 5) {
+        return new WP_Error('rate', 'コードの入力回数が上限に達しました。15分ほどおいて再度お試しください。', 429);
+    }
+    if (hash_equals($code, $submitted)) {
+        if ($failures) { delete_transient($key); }
+        return true;
+    }
+    set_transient($key, $failures + 1, 15 * MINUTE_IN_SECONDS);
+    return $invalid;
 }
 
 function c365_special_slot_vessels($slot) {
@@ -286,8 +317,17 @@ function c365_special_parse_schedule($input) {
             $capacities[$vessel] = (int) $capacity;
             $priorities[$vessel] = (int) $priority;
         }
+        $invite_only = ($row->invite_only ?? false) === true;
+        $custom_code = '';
+        if ($invite_only) {
+            $submitted = $row->custom_code ?? '';
+            $custom_code = is_string($submitted) ? strtoupper(trim($submitted)) : null;
+            if ($custom_code !== '' && ($custom_code === null || !c365_special_short_code($custom_code))) {
+                return new WP_Error('schedule', sprintf('%d番目の出航枠の特別予約コードはC365に数字2桁を続けて入力してください。', $number));
+            }
+        }
         $slots[$date] = array('minutes' => (int) $duration, 'vessels' => $capacities, 'priorities' => $priorities,
-            'invite_only' => ($row->invite_only ?? false) === true, 'rotate_code' => ($row->rotate_code ?? false) === true);
+            'invite_only' => $invite_only, 'rotate_code' => ($row->rotate_code ?? false) === true, 'custom_code' => $custom_code);
     }
     ksort($slots);
     $end_by_vessel = array();
@@ -373,6 +413,14 @@ function c365_special_save($id, $input) {
             if (is_wp_error($id) || !$id) { return $error; }
             $created[] = $id;
         }
+        $reserved_codes = array();
+        foreach ($schedule as $date => $slot) {
+            if (!$slot['invite_only']) { continue; }
+            $previous_code = $previous['slots'][$slots[$date] ?? 0]['invite_code'] ?? '';
+            if ($previous_code !== '') { $reserved_codes[$previous_code] = true; }
+            if ($slot['custom_code'] !== '') { $reserved_codes[$slot['custom_code']] = true; }
+        }
+
         $saved_slots = array();
         foreach ($schedule as $date => $slot) {
             $slot_id = $slots[$date] ?? 0;
@@ -385,9 +433,16 @@ function c365_special_save($id, $input) {
             }
             if ($slot['invite_only']) {
                 $code = $previous['slots'][$slot_id]['invite_code'] ?? '';
-                $slot['invite_code'] = ($code === '' || $slot['rotate_code']) ? strtoupper(bin2hex(random_bytes(8))) : $code;
+                if ($slot['custom_code'] !== '') {
+                    $code = $slot['custom_code'];
+                } elseif ($code === '' || $slot['rotate_code']) {
+                    $code = c365_special_issue_code($reserved_codes);
+                    if ($code === null) { return new WP_Error('schedule', '自動発行できる特別予約コードがありません。コードを指定してください。'); }
+                    $reserved_codes[$code] = true;
+                }
+                $slot['invite_code'] = $code;
             }
-            unset($slot['invite_only'], $slot['rotate_code']);
+            unset($slot['invite_only'], $slot['rotate_code'], $slot['custom_code']);
             $saved_slots[$slot_id] = $slot;
         }
         $token = $previous['invite'];

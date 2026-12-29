@@ -104,9 +104,8 @@ function c365_api_reserve($request, $special = false) {
             if ($start <= time() + 30 * MINUTE_IN_SECONDS) {
                 return c365_error('closed', 'この出航枠の予約受付は終了しました。', 409);
             }
-            if (!c365_special_code_matches($slot, $d['special_code'] ?? null)) {
-                return c365_error('special_code', 'この出航枠の特別予約コードを確認してください。', 403);
-            }
+            $code_check = c365_special_check_code($event, $slot, $d['special_code'] ?? null);
+            if (is_wp_error($code_check)) { return c365_error($code_check->get_error_code(), $code_check->get_error_message(), $code_check->get_error_data()); }
             $total = $invitation['settings']['price'] * $passengers;
             $vessel = c365_special_assign_vessel($event, $start, $slot, $passengers);
             $available = $vessel !== null;

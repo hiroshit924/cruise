@@ -150,8 +150,9 @@ function c365_special_manage_update($id, $input) {
             if ($start <= $now->getTimestamp() + 30 * MINUTE_IN_SECONDS) {
                 return new WP_Error('closed', 'この出航枠の受付は終了しました。');
             }
-            if ($event !== (int) $booking->event_id && !c365_special_code_matches($slot, $input['special_code'] ?? null)) {
-                return new WP_Error('special_code', 'この出航枠の特別予約コードを確認してください。', 403);
+            if ($event !== (int) $booking->event_id) {
+                $code_check = c365_special_check_code($event, $slot, $input['special_code'] ?? null);
+                if (is_wp_error($code_check)) { return $code_check; }
             }
             if ($event === (int) $booking->event_id && $count === (int) $booking->passenger_count) {
                 return '現在の予約内容に変更はありません。';

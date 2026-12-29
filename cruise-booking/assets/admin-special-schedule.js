@@ -26,6 +26,16 @@
         });
     }
 
+    function updateInviteFields(departure) {
+        const invited = departure.querySelector('[data-c365-invite-only]').checked;
+        const custom = departure.querySelector('[data-c365-custom-code]');
+        const rotate = departure.querySelector('[data-c365-rotate-code]');
+        departure.querySelector('[data-c365-invite-details]').hidden = !invited;
+        departure.querySelector('[data-c365-invite-mark]').hidden = !invited;
+        custom.disabled = !invited;
+        if (rotate) rotate.disabled = !invited || custom.value.trim() !== '';
+    }
+
     function updateButtons() {
         const departs = Array.from(departures.querySelectorAll('[data-c365-departure]'));
         addDeparture.disabled = !hasVessels || departs.length >= 120;
@@ -33,6 +43,7 @@
         departs.forEach((departure, index) => {
             const boats = Array.from(departure.querySelectorAll('[data-c365-boat]'));
             departure.querySelector('[data-c365-legend]').textContent = '出航枠 ' + (index + 1);
+            updateInviteFields(departure);
             departure.querySelector('[data-c365-add-boat]').disabled = !hasVessels
                 || boats.some(boat => boat.querySelector('[data-c365-vessel]').value === '0');
             boats.forEach(boat => {
@@ -74,10 +85,11 @@
     schedule.addEventListener('change', event => {
         if (event.target.matches('[data-c365-vessel]')) updateButtons();
         if (event.target.matches('[data-c365-invite-only]')) {
-            const departure = event.target.closest('[data-c365-departure]');
-            departure.querySelector('[data-c365-invite-details]').hidden = !event.target.checked;
-            departure.querySelector('[data-c365-invite-mark]').hidden = !event.target.checked;
+            updateInviteFields(event.target.closest('[data-c365-departure]'));
         }
+    });
+    schedule.addEventListener('input', event => {
+        if (event.target.matches('[data-c365-custom-code]')) updateInviteFields(event.target.closest('[data-c365-departure]'));
     });
 
     form.addEventListener('submit', () => {
@@ -86,7 +98,8 @@
             time: departure.querySelector('[data-c365-time]').value,
             minutes: departure.querySelector('[data-c365-duration]').value,
             invite_only: departure.querySelector('[data-c365-invite-only]').checked,
-            rotate_code: departure.querySelector('[data-c365-rotate-code]')?.checked || false,
+            rotate_code: departure.querySelector('[data-c365-rotate-code]:enabled:checked') !== null,
+            custom_code: departure.querySelector('[data-c365-custom-code]').value,
             vessels: Array.from(departure.querySelectorAll('[data-c365-boat]'), boat => ({
                 id: boat.querySelector('[data-c365-vessel]').value,
                 capacity: boat.querySelector('[data-c365-capacity]').value,

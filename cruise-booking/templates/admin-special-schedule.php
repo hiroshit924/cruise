@@ -54,13 +54,16 @@ $render_departure = static function ($departure) use ($render_boat, $vessels) {
         <label class="c365-schedule-invite"><input type="checkbox" data-c365-invite-only <?php checked($invite_code !== ''); ?>> 特別ご招待枠</label>
         <div class="c365-schedule-invite-code" data-c365-invite-details <?php echo $invite_code === '' ? 'hidden' : ''; ?>>
             <?php if ($invite_code !== '') : ?>
-                <label>特別予約コード
+                <label>現在の特別予約コード
                     <input type="text" value="<?php echo esc_attr($invite_code); ?>" readonly autocomplete="off">
                 </label>
                 <label><input type="checkbox" data-c365-rotate-code> 保存時にコードを再発行する</label>
-            <?php else : ?>
-                <p>保存すると、この出航枠の特別予約コードが発行されます。</p>
             <?php endif; ?>
+            <label>特別予約コードを指定（任意）
+                <input type="text" data-c365-custom-code pattern="[Cc]365[0-9]{2}" maxlength="6" placeholder="C36507"
+                    autocomplete="off" autocapitalize="characters" spellcheck="false" <?php disabled($invite_code === ''); ?>>
+            </label>
+            <p class="description">C365に数字2桁を続けて入力してください。<?php echo $invite_code === '' ? '空欄で保存すると自動発行します。' : '空欄で保存すると、現在のコードを使います。'; ?></p>
         </div>
         <div class="c365-schedule-actions">
             <button type="button" class="button" data-c365-add-boat <?php disabled(!$vessels); ?>>船を追加</button>
