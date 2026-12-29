@@ -60,10 +60,10 @@ $render_departure = static function ($departure) use ($render_boat, $vessels) {
                 <label><input type="checkbox" data-c365-rotate-code> 保存時にコードを再発行する</label>
             <?php endif; ?>
             <label>特別予約コードを指定（任意）
-                <input type="text" data-c365-custom-code pattern="[Cc]365[0-9]{2}" maxlength="6" placeholder="C36507"
+                <input type="text" data-c365-custom-code pattern="[A-Za-z0-9]{6}" maxlength="6" placeholder="A7K2M9"
                     autocomplete="off" autocapitalize="characters" spellcheck="false" <?php disabled($invite_code === ''); ?>>
             </label>
-            <p class="description">C365に数字2桁を続けて入力してください。<?php echo $invite_code === '' ? '空欄で保存すると自動発行します。' : '空欄で保存すると、現在のコードを使います。'; ?></p>
+            <p class="description">半角英数字6文字で入力してください。大文字と小文字は区別しません。<?php echo $invite_code === '' ? '空欄で保存すると自動発行します。' : '空欄で保存すると、現在のコードを使います。'; ?></p>
         </div>
         <div class="c365-schedule-actions">
             <button type="button" class="button" data-c365-add-boat <?php disabled(!$vessels); ?>>船を追加</button>

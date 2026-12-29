@@ -97,16 +97,18 @@ function c365_special_slot_choices($settings, $exclude_booking = 0) {
 }
 
 function c365_special_short_code($code) {
-    return (bool) preg_match('/^C365[0-9]{2}$/D', $code);
+    return (bool) preg_match('/^[A-Z0-9]{6}$/D', $code);
 }
 
 function c365_special_issue_code($reserved_codes) {
-    $available = array();
-    for ($suffix = 0; $suffix < 100; $suffix++) {
-        $code = sprintf('C365%02d', $suffix);
-        if (!isset($reserved_codes[$code])) { $available[] = $code; }
-    }
-    return $available ? $available[random_int(0, count($available) - 1)] : null;
+    $characters = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    do {
+        $code = '';
+        for ($i = 0; $i < 6; $i++) {
+            $code .= $characters[random_int(0, strlen($characters) - 1)];
+        }
+    } while (isset($reserved_codes[$code]));
+    return $code;
 }
 
 /** Called under the booking lock so both reservation endpoints share the failed-attempt count. */
@@ -323,7 +325,7 @@ function c365_special_parse_schedule($input) {
             $submitted = $row->custom_code ?? '';
             $custom_code = is_string($submitted) ? strtoupper(trim($submitted)) : null;
             if ($custom_code !== '' && ($custom_code === null || !c365_special_short_code($custom_code))) {
-                return new WP_Error('schedule', sprintf('%d番目の出航枠の特別予約コードはC365に数字2桁を続けて入力してください。', $number));
+                return new WP_Error('schedule', sprintf('%d番目の出航枠の特別予約コードは半角英数字6文字で入力してください。', $number));
             }
         }
         $slots[$date] = array('minutes' => (int) $duration, 'vessels' => $capacities, 'priorities' => $priorities,
@@ -437,7 +439,6 @@ function c365_special_save($id, $input) {
                     $code = $slot['custom_code'];
                 } elseif ($code === '' || $slot['rotate_code']) {
                     $code = c365_special_issue_code($reserved_codes);
-                    if ($code === null) { return new WP_Error('schedule', '自動発行できる特別予約コードがありません。コードを指定してください。'); }
                     $reserved_codes[$code] = true;
                 }
                 $slot['invite_code'] = $code;
