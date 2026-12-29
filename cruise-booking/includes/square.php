@@ -2,6 +2,7 @@
 if (!defined('ABSPATH')) { exit; }
 function c365_square_mode() { return c365_setting('square_mode', 'sandbox') === 'production' ? 'production' : 'sandbox'; }
 function c365_square_token($mode) { return c365_secret($mode === 'production' ? 'C365_SQUARE_PRODUCTION_TOKEN' : 'C365_SQUARE_SANDBOX_TOKEN'); }
+function c365_square_webhook_key($mode) { return c365_secret($mode === 'production' ? 'C365_SQUARE_PRODUCTION_WEBHOOK_KEY' : 'C365_SQUARE_SANDBOX_WEBHOOK_KEY'); }
 function c365_square_config($mode = null) {
     $mode = $mode ?? c365_square_mode();
     if (!in_array($mode,array('sandbox','production'),true)) { return array('app_id'=>'','location_id'=>''); }
@@ -79,6 +80,7 @@ function c365_square_apply_payment($payment, $mode) {
         if ($r->payment_id && $r->payment_id !== $payment['id']) { return false; }
         // Out-of-order callbacks must never undo a completed payment/refund.
         if (in_array($r->status, array('paid','refund_pending','refunded','cancelled'), true)) { return true; }
+        if ($r->status === 'payment_failed' && in_array($status, array('FAILED', 'CANCELED'), true)) { return true; }
         if ($r->status !== 'payment_processing') { return false; }
         if (!in_array($status, array('COMPLETED','FAILED','CANCELED','APPROVED','PENDING'), true)) { return false; }
         $update = array('payment_id' => sanitize_text_field($payment['id']), 'payment_status' => $status, 'updated_at' => gmdate('Y-m-d H:i:s'));
@@ -190,49 +192,59 @@ function c365_square_refund($booking, $fee) {
     return true;
 }
 function c365_square_webhook($request, $mode = 'production') {
+    global $wpdb;
     $signature = $request->get_header('x-square-hmacsha256-signature'); $raw = $request->get_body();
     if (strlen($raw)>262144 || !$signature) { return c365_error('signature','Invalid signature',401); }
     if (!in_array($mode,array('sandbox','production'),true)) { return c365_error('signature','Invalid environment',401); }
     $url = rest_url('cruise/v1/' . ($mode==='sandbox'?'square-webhook-sandbox':'square-webhook'));
-    $key=c365_secret($mode==='production'?'C365_SQUARE_PRODUCTION_WEBHOOK_KEY':'C365_SQUARE_SANDBOX_WEBHOOK_KEY');
+    $key = c365_square_webhook_key($mode);
     if (!$key || !hash_equals(base64_encode(hash_hmac('sha256',$url.$raw,$key,true)),$signature)) { return c365_error('signature','Invalid signature',401); }
     $data = json_decode($raw,true);
     if (!is_array($data)) { return c365_error('payload','Invalid payload'); }
-    $type=$data['type']??'';
-    if (in_array($type,array('payment.created','payment.updated'),true)) {
-        $payment=$data['data']['object']['payment']??array();
-        // Signature authenticates the sender. Re-read authoritative state to handle reordering.
-        if (!empty($payment['id'])) {
-            $result=c365_square_request('GET','/v2/payments/'.rawurlencode($payment['id']),null,$mode);
-            if (is_wp_error($result)) { return c365_error('retry','Retry later',503); }
-            if (!c365_square_apply_payment($result['payment']??array(),$mode)) {
-                global $wpdb;
-                $known = $wpdb->get_var($wpdb->prepare('SELECT id FROM '.c365_table().' WHERE public_id=%s', $result['payment']['reference_id'] ?? ''));
-                if ($known) { return c365_error('retry','Reconciliation pending',503); }
-            }
+    $received = new WP_REST_Response(array('received' => true), 200);
+    $type = $data['type'] ?? '';
+    if (in_array($type, array('payment.created', 'payment.updated'), true)) {
+        $payment = $data['data']['object']['payment'] ?? array();
+        $id = $payment['id'] ?? '';
+        if (!is_string($id) || $id === '') { return $received; }
+        $reference = $payment['reference_id'] ?? '';
+        $has_reference = is_string($reference) && $reference !== '';
+        $lookup = $has_reference ? 'public_id' : 'payment_id';
+        $booking = $wpdb->get_row($wpdb->prepare('SELECT * FROM ' . c365_table()
+            . " WHERE payment_method='square' AND square_mode=%s AND $lookup=%s",
+            $mode, $has_reference ? $reference : $id));
+        if ($wpdb->last_error) { return c365_error('retry', 'Retry later', 503); }
+        // A Square account can send events for other channels and locations.
+        if (!$booking || $booking->status === 'sandbox_deleted') { return $received; }
+        $result = c365_square_request('GET', '/v2/payments/' . rawurlencode($id), null, $mode);
+        if (is_wp_error($result)) { return c365_error('retry', 'Retry later', 503); }
+        $current = $result['payment'] ?? array();
+        if (($current['id'] ?? '') !== $id || ($current['reference_id'] ?? '') !== $booking->public_id
+            || !c365_square_apply_payment($current, $mode)) {
+            return c365_error('retry', 'Reconciliation pending', 503);
         }
     }
     if (in_array($type, array('refund.updated', 'refund.created'), true)) {
-        global $wpdb;
-        $id = $data['data']['object']['refund']['id'] ?? '';
-        if (is_string($id) && $id !== '') {
-            $remote = c365_square_request('GET', '/v2/refunds/' . rawurlencode($id), null, $mode);
-            if (is_wp_error($remote)) { return c365_error('retry', 'Retry later', 503); }
-            $refund = $remote['refund'] ?? array();
-            $booking = $wpdb->get_row($wpdb->prepare(
-                'SELECT * FROM ' . c365_table() . " WHERE payment_id=%s AND square_mode=%s AND status IN ('refund_pending','refunded')",
-                $refund['payment_id'] ?? '', $mode
-            ));
-            if ($booking && ($refund['id'] ?? '') === $id) {
-                if (!c365_lock()) { return c365_error('retry', 'Retry later', 503); }
-                try {
-                    $booking = c365_booking($booking->id);
-                    if ($booking->status === 'refund_pending' && !c365_square_apply_refund($booking, $refund)) {
-                        return c365_error('retry', 'Reconciliation pending', 503);
-                    }
-                } finally { c365_unlock(); }
+        $payload = $data['data']['object']['refund'] ?? array();
+        $id = $payload['id'] ?? '';
+        if (!is_string($id) || $id === '') { return $received; }
+        $payment_id = $payload['payment_id'] ?? '';
+        $booking = $wpdb->get_row($wpdb->prepare('SELECT * FROM ' . c365_table()
+            . " WHERE square_mode=%s AND status='refund_pending' AND ((payment_id<>'' AND payment_id=%s) OR refund_id=%s)",
+            $mode, is_string($payment_id) ? $payment_id : '', $id));
+        if ($wpdb->last_error) { return c365_error('retry', 'Retry later', 503); }
+        if (!$booking || ($booking->refund_id && $booking->refund_id !== $id
+            && !in_array($booking->refund_status, array('FAILED', 'REJECTED'), true))) { return $received; }
+        $remote = c365_square_request('GET', '/v2/refunds/' . rawurlencode($id), null, $mode);
+        if (is_wp_error($remote)) { return c365_error('retry', 'Retry later', 503); }
+        $refund = $remote['refund'] ?? array();
+        if (($refund['id'] ?? '') !== $id || !c365_lock()) { return c365_error('retry', 'Retry later', 503); }
+        try {
+            $booking = c365_booking($booking->id);
+            if (!$booking || ($booking->status === 'refund_pending' && !c365_square_apply_refund($booking, $refund))) {
+                return c365_error('retry', 'Reconciliation pending', 503);
             }
-        }
+        } finally { c365_unlock(); }
     }
-    return new WP_REST_Response(array('received'=>true),200);
+    return $received;
 }

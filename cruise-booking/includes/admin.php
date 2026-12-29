@@ -91,7 +91,13 @@ function c365_admin_settings(){
         foreach ($issues as $issue) { echo '<li>' . esc_html($issue) . '</li>'; }
         echo '</ul>';
     }
-    echo '<p>Microsoft 365：'.(c365_mail_ready()?'設定済み（テストメールで確認してください）':'未設定').'</p><p>Sandbox通知URL：<br><code>'.esc_html(rest_url('cruise/v1/square-webhook-sandbox')).'</code><br>Production通知URL：<br><code>'.esc_html(rest_url('cruise/v1/square-webhook')).'</code></p><p>秘密情報は管理画面やリポジトリに保存せず、サーバーの wp-config.php に定数で設定してください。詳しくは付属の導入手順をご覧ください。</p>';
+    echo '<p>Microsoft 365：'.(c365_mail_ready()?'設定済み（テストメールで確認してください）':'未設定').'</p>';
+    foreach (array('sandbox' => 'Sandbox', 'production' => 'Production（本番）') as $environment => $label) {
+        $route = $environment === 'sandbox' ? 'square-webhook-sandbox' : 'square-webhook';
+        echo '<p>' . esc_html($label) . ' Webhook<br>通知URL：<code>' . esc_html(rest_url('cruise/v1/' . $route))
+            . '</code><br>署名キー：' . (c365_square_webhook_key($environment) ? '設定済み' : '未設定') . '</p>';
+    }
+    echo '<p>Square に登録する通知URLは、上記のURLと末尾のスラッシュまで一致させてください。秘密情報はサーバーの wp-config.php に定数で設定してください。</p>';
     c365_admin_form_start('settings');echo '<label><input type="checkbox" name="enabled" value="1" '.checked(!empty($s['enabled']),true,false).'> 予約受付を有効にする（接続・法定表記・確認テストの完了後）</label><label>Square環境 <select id="vc-square-mode" name="square_mode" aria-controls="vc-square-sandbox vc-square-production"><option value="sandbox" '.selected(c365_square_mode(),'sandbox',false).'>Sandbox（テスト専用）</option><option value="production" '.selected(c365_square_mode(),'production',false).'>Production（本番）</option></select></label>';
     echo '<p id="vc-square-selection" aria-live="polite">各環境のIDを別々に保存します。</p>';
     foreach(array('sandbox'=>'Sandbox（テスト専用）','production'=>'Production（本番）') as $mode=>$label){

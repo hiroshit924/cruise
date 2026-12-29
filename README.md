@@ -36,7 +36,7 @@ VINCROSS の既存イベントと固定ページを保持するため、クル�
 
 ### Square・Microsoft 365
 
-「接続・受付設定」で Square の Application ID・Location ID を環境別に入力します。管理画面に表示された Webhook URL を Square に登録し、`payment.created`、`payment.updated`、`refund.created`、`refund.updated` を購読します。公開先の Production 用 URL は `https://cruise.c365.jp/wp-json/cruise/v1/square-webhook` です。ステージング側の Sandbox は、そのステージング環境の管理画面に表示された `square-webhook-sandbox` の URL を使います。
+「接続・受付設定」で Square の Application ID・Location ID を環境別に入力します。管理画面に表示された Webhook URL を Square に登録し、`payment.created`、`payment.updated`、`refund.created`、`refund.updated` を購読します。公開先の Production 用 URL は `https://cruise.c365.jp/wp-json/cruise/v1/square-webhook` です。ステージング側の Sandbox は、そのステージング環境の管理画面に表示された `square-webhook-sandbox` の URL を使います。 Square に登録する通知 URL は、管理画面の表示と末尾のスラッシュまで一致させてください。管理画面では環境ごとの署名キーの設定有無も確認できます。
 
 | 用途 | `wp-config.php` の定数 |
 |---|---|
