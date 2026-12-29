@@ -125,6 +125,12 @@ function c365_available($event) {
     global $wpdb;
     $start = c365_event_time($event);
     if (!$start) { return false; }
+    if (get_post_type($event) === 'c365_special_slot') {
+        $settings = c365_special_settings(wp_get_post_parent_id($event));
+        $slot = $settings['slots'][$event] ?? null;
+        return $settings['enabled'] && $slot && $start > time() + 30 * MINUTE_IN_SECONDS
+            && c365_site_ready(true) && c365_special_remaining($event, $start, $slot) > 0;
+    }
     $table = c365_table();
     $conflict = $wpdb->get_var($wpdb->prepare(
         "SELECT id FROM $table WHERE departure_at < %s AND arrival_at > %s
@@ -177,11 +183,14 @@ function c365_delete_sandbox_booking($id) {
     }
 }
 function c365_public_booking($r) {
-    return array(
-        'id' => $r->public_id, 'status' => $r->status, 'amount' => (int) $r->amount,
+    $result = array(
+        'id' => $r->public_id, 'status' => $r->status,
         'booking_number' => c365_booking_number($r),
+        'passenger_count' => (int) $r->passenger_count,
         'payment_method' => $r->payment_method,
         'square_mode' => $r->payment_method === 'square' ? $r->square_mode : null,
         'expires_at' => $r->expires_at ? $r->expires_at . 'Z' : null,
     );
+    if (get_post_type($r->event_id) !== 'c365_special_slot') { $result['amount'] = (int) $r->amount; }
+    return $result;
 }

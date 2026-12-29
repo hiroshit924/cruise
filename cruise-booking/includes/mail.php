@@ -3,7 +3,7 @@ if (!defined('ABSPATH')) { exit; }
 function c365_mail_ready() {
     return c365_secret('C365_M365_TENANT_ID') && c365_secret('C365_M365_CLIENT_ID') && c365_secret('C365_M365_CLIENT_SECRET') && is_email(c365_setting('sender_email', 'info@c365.jp'));
 }
-function c365_queue_mail($to, $subject, $body, $batch, $booking = 0) {
+function c365_queue_mail($to, $subject, $body, $batch, $booking = 0, $schedule = true) {
     global $wpdb;
     if (!is_email($to)) { return false; }
     $now = gmdate('Y-m-d H:i:s');
@@ -13,11 +13,12 @@ function c365_queue_mail($to, $subject, $body, $batch, $booking = 0) {
         $booking, substr($batch,0,80), $to, sanitize_text_field($subject), $body, 'pending', '', $now, $now, $now, $booking
     ));
     if ($result === false) { return false; }
-    if ($result > 0) {
-        if (!wp_next_scheduled('c365_process_mail_now')) { wp_schedule_single_event(time(), 'c365_process_mail_now'); }
-        if (!has_action('shutdown', 'c365_spawn_mail_cron')) { add_action('shutdown', 'c365_spawn_mail_cron', 999); }
-    }
+    if ($result > 0 && $schedule) { c365_schedule_mail_delivery(); }
     return true;
+}
+function c365_schedule_mail_delivery() {
+    if (!wp_next_scheduled('c365_process_mail_now')) { wp_schedule_single_event(time(), 'c365_process_mail_now'); }
+    if (!has_action('shutdown', 'c365_spawn_mail_cron')) { add_action('shutdown', 'c365_spawn_mail_cron', 999); }
 }
 function c365_spawn_mail_cron() { if (!defined('DOING_CRON') && !defined('WP_CLI')) { spawn_cron(); } }
 function c365_graph_send($to, $subject, $body) {
@@ -80,28 +81,34 @@ function c365_process_mail_queue() {
         }
     } finally { $wpdb->get_var($wpdb->prepare('SELECT RELEASE_LOCK(%s)', $lock)); }
 }
-function c365_booking_notice($r) {
+function c365_booking_notice($r, $schedule = true) {
     $plan = (int) get_post_meta($r->event_id, '_c365_plan', true);
+    $special = get_post_type($r->event_id) === 'c365_special_slot';
     $title = c365_departure_title($r->event_id);
     $start = strtotime($r->departure_at . ' UTC');
     $payment = $r->payment_method === 'cash' ? '当日現地決済' : 'Square事前決済完了';
     $test = $r->payment_method === 'square' && $r->square_mode === 'sandbox';
     if ($test) { $payment = 'Square Sandboxテスト決済完了（請求なし）'; }
     $subject_label = $test ? '【テスト予約】' : '';
-    $body = implode("\n", array(
+    $lines = array(
         $r->customer_name . ' 様', '', 'C365クルーズのご予約ありがとうございます。', '',
         '予約番号：' . c365_booking_number($r),
         'プラン：' . $title,
         '出航：' . c365_date('Y年n月j日 H:i', $start) . '（日本時間）',
+        $special ? '帰港：' . c365_date('Y年n月j日 H:i', strtotime($r->arrival_at . ' UTC')) . '（日本時間）' : null,
         '集合：' . c365_date('H:i', $start - 30 * MINUTE_IN_SECONDS) . 'までにC365（横浜市中区福富町西通44-2）',
         '乗船人数：' . $r->passenger_count . '名',
-        '貸切料金：' . number_format($r->amount) . '円',
-        'お支払い：' . $payment, '',
+        $special ? null : '貸切料金：' . number_format($r->amount) . '円',
+        $special ? null : 'お支払い：' . $payment, '',
         'キャンセル条件：' . $r->policy_text,
-        'キャンセルは予約番号、代表者名、出航日時を記載してメールでご連絡ください。',
+        $special ? null : 'キャンセルは予約番号、代表者名、出航日時を記載してメールでご連絡ください。',
         'お問い合わせ：' . c365_contact_email(),
-        get_permalink($plan), '', '株式会社NEXUS / C365クルーズ',
-    ));
-    c365_queue_mail($r->email, $subject_label . '【C365クルーズ】ご予約確認：' . $title, $body, 'confirm_' . $r->public_id, $r->id);
-    c365_queue_mail(c365_contact_email(), $subject_label . '【C365クルーズ運営】新しい予約：' . $title, $body, 'admin_confirm_' . $r->public_id, $r->id);
+        $special ? null : get_permalink($plan), '', '株式会社NEXUS / C365クルーズ',
+    );
+    $body = implode("\n", array_filter($lines, static function ($line) { return $line !== null; }));
+    $customer_body = $special ? $body . "\n\n予約内容の確認・変更・キャンセルはこちらから行えます。\n" . c365_special_manage_url($r)
+        . "\nこのリンクは他の方と共有しないでください。" : $body;
+    $customer = c365_queue_mail($r->email, $subject_label . '【C365クルーズ】ご予約確認：' . $title, $customer_body, 'confirm_' . $r->public_id, $r->id, $schedule);
+    $operator = c365_queue_mail(c365_contact_email(), $subject_label . '【C365クルーズ運営】新しい予約：' . $title, $body, 'admin_confirm_' . $r->public_id, $r->id, $schedule);
+    return $customer && $operator;
 }

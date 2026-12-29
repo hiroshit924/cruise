@@ -4,6 +4,9 @@ add_action('rest_api_init', function () {
     register_rest_route('cruise/v1','/session',array('methods'=>'GET','callback'=>'c365_api_session','permission_callback'=>'__return_true'));
     register_rest_route('cruise/v1','/quote',array('methods'=>'GET','callback'=>'c365_api_quote','permission_callback'=>'__return_true'));
     register_rest_route('cruise/v1','/reservations',array('methods'=>'POST','callback'=>'c365_api_reserve','permission_callback'=>'c365_public_guard'));
+    register_rest_route('cruise/v1','/special-reservations',array('methods'=>'POST','callback'=>function ($request) {
+        return c365_api_reserve($request, true);
+    },'permission_callback'=>'c365_public_guard'));
     register_rest_route('cruise/v1','/reservations/(?P<id>[a-f0-9-]{36})',array('methods'=>'GET','callback'=>'c365_api_status','permission_callback'=>'__return_true'));
     register_rest_route('cruise/v1','/reservations/(?P<id>[a-f0-9-]{36})/pay',array('methods'=>'POST','callback'=>'c365_api_pay','permission_callback'=>'c365_public_guard'));
     register_rest_route('cruise/v1','/reservations/(?P<id>[a-f0-9-]{36})/reconcile',array('methods'=>'POST','callback'=>'c365_api_reconcile','permission_callback'=>'c365_public_guard'));
@@ -54,9 +57,9 @@ function c365_api_quote($request) {
     $quote['available'] = $accepting && !$quote['full'];
     return c365_api_response($quote);
 }
-function c365_api_reserve($request) {
+function c365_api_reserve($request, $special = false) {
     global $wpdb;
-    if (!c365_site_ready()) { return c365_error('not_open','予約受付は準備中です。お問い合わせからご連絡ください。',503); }
+    if (!c365_site_ready($special)) { return c365_error('not_open','予約受付は準備中です。お問い合わせからご連絡ください。',503); }
     if (!c365_rate_limit('reservation',12,MINUTE_IN_SECONDS)) { return c365_error('rate','少し時間をおいて再度お試しください。',429); }
     $d=$request->get_json_params(); if (!is_array($d)) { return c365_error('input','入力内容をご確認ください。'); }
     if (!c365_antispam($d)) { return c365_error('spam','フォームを開き直して、入力内容をご確認ください。',400); }
@@ -67,8 +70,8 @@ function c365_api_reserve($request) {
     $method = c365_string($d, 'method', 12);
     $passengers = $d['passenger_count'] ?? null;
     if (!$name || !is_email($email) || !preg_match('/^[0-9+()\s-]{8,24}$/', $phone)
-        || !is_int($passengers) || $passengers < 1 || $passengers > 5
-        || !in_array($method, array('cash', 'square'), true)
+        || !is_int($passengers) || $passengers < 1 || $passengers > ($special ? 999 : 5)
+        || !in_array($method, $special ? array('cash') : array('cash', 'square'), true)
         || ($d['consent'] ?? false) !== true || ($d['age_confirmed'] ?? false) !== true) {
         return c365_error('input', '連絡先・乗船人数・対象年齢・同意事項を確認してください。');
     }
@@ -80,33 +83,52 @@ function c365_api_reserve($request) {
     $hash=hash_hmac('sha256',$token,wp_salt('auth'));
     if (!c365_lock()) { return c365_error('busy','予約が混み合っています。再度お試しください。',409); }
     try {
+        $start = c365_event_time($event);
+        $duration = HOUR_IN_SECONDS;
+        if ($special) {
+            $invitation = c365_special_find($d['invite'] ?? null);
+            $slot = $invitation['settings']['slots'][$event] ?? null;
+            if (!$slot || wp_get_post_parent_id($event) !== $invitation['id']) {
+                return c365_error('not_found', 'この予約ページは利用できません。', 404);
+            }
+            $duration = $slot['minutes'] * MINUTE_IN_SECONDS;
+        }
         $existing=$wpdb->get_row($wpdb->prepare('SELECT * FROM '.c365_table().' WHERE request_id=%s',$request_id));
         if ($existing) {
             if (!hash_equals($existing->token_hash,$hash)) { return c365_error('request','予約識別子が一致しません。',403); }
             if ($existing->status === 'sandbox_deleted') { return c365_error('not_found','このテスト予約は削除済みです。',404); }
+            if ($special && (int) $existing->event_id !== $event) { return c365_error('request', '予約識別子が一致しません。', 409); }
             return c365_api_response(c365_public_booking($existing));
         }
-        $price = c365_price($event);
-        if (is_wp_error($price)) { return $price; }
-        $plan = (int) get_post_meta($event, '_c365_plan', true);
-        if (!c365_is_english() && c365_plan_booking_mode($plan) === 'jalan') {
-            return c365_error('not_open', 'このプランはじゃらんの掲載ページからお申し込みください。', 503);
+        if ($special) {
+            if ($start <= time() + 30 * MINUTE_IN_SECONDS) {
+                return c365_error('closed', 'この出航枠の予約受付は終了しました。', 409);
+            }
+            $total = $invitation['settings']['price'] * $passengers;
+            $available = c365_special_remaining($event, $start, $slot) >= $passengers;
+        } else {
+            $price = c365_price($event);
+            if (is_wp_error($price)) { return $price; }
+            $plan = (int) get_post_meta($event, '_c365_plan', true);
+            if (!c365_is_english() && c365_plan_booking_mode($plan) === 'jalan') {
+                return c365_error('not_open', 'このプランはじゃらんの掲載ページからお申し込みください。', 503);
+            }
+            c365_expire_holds($event);
+            $total = $price['amount'];
+            $available = c365_available($event);
         }
-        c365_expire_holds($event);
-        $total = $price['amount'];
-        if (($d['expected_amount'] ?? null) !== $total) {
+        if (!$special && ($d['expected_amount'] ?? null) !== $total) {
             return c365_error('price_changed', '料金が変わりました。貸切料金を確認してください。', 409);
         }
-        if (!c365_available($event)) {
-            return c365_error('full', '選択した出航枠は満席です。別の時間をお選びください。', 409);
+        if (!$available) {
+            return c365_error('full', $special ? '選択した出航枠の空席が足りません。空席状況を再確認してください。' : '選択した出航枠は満席です。別の時間をお選びください。', 409);
         }
 
         $now = gmdate('Y-m-d H:i:s');
-        $start = c365_event_time($event);
         $row = array(
             'public_id' => wp_generate_uuid4(), 'request_id' => $request_id, 'token_hash' => $hash, 'event_id' => $event,
             'customer_name' => $name, 'email' => $email, 'phone' => $phone, 'passenger_count' => $passengers,
-            'departure_at' => gmdate('Y-m-d H:i:s', $start), 'arrival_at' => gmdate('Y-m-d H:i:s', $start + HOUR_IN_SECONDS),
+            'departure_at' => gmdate('Y-m-d H:i:s', $start), 'arrival_at' => gmdate('Y-m-d H:i:s', $start + $duration),
             'cancellation_policy' => 'calendar_v1', 'amount' => $total,
             'payment_method' => $method, 'square_mode' => c365_square_mode(), 'location_id' => $square['location_id'],
             'status' => $method === 'cash' ? 'reserved' : 'pending_payment',
@@ -114,6 +136,10 @@ function c365_api_reserve($request) {
             'expires_at' => $method === 'square' ? gmdate('Y-m-d H:i:s', min($start - 30 * MINUTE_IN_SECONDS, time() + 15 * MINUTE_IN_SECONDS)) : null,
             'created_at' => $now, 'updated_at' => $now,
         );
+        if ($special) {
+            $r = c365_special_insert_booking($row);
+            return is_wp_error($r) ? $r : c365_api_response(c365_public_booking($r), 201);
+        }
         if (!$wpdb->insert(c365_table(),$row)) { return c365_error('database','予約を保存できませんでした。再度お試しください。',503); }
         $r=c365_booking($wpdb->insert_id); c365_audit('reservation_created',$r->id);
         if ($method==='cash') { c365_booking_notice($r); }

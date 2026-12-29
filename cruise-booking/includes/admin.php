@@ -11,11 +11,11 @@ function c365_admin_header($title) {
     if (isset($_GET['c365_notice'])) { $notice=get_transient('c365_notice_'.get_current_user_id());if($notice){echo '<div class="notice notice-info"><p>'.esc_html($notice).'</p></div>';delete_transient('c365_notice_'.get_current_user_id());} }
 }
 function c365_admin_form_start($action) { echo '<form method="post" action="'.esc_url(admin_url('admin-post.php')).'">';wp_nonce_field('c365_admin_'.$action);echo '<input type="hidden" name="action" value="c365_admin"><input type="hidden" name="c365_action" value="'.esc_attr($action).'">'; }
-function c365_admin_events() { return get_posts(array('post_type'=>'c365_event','posts_per_page'=>-1,'post_status'=>array('publish','draft','future','private'),'meta_key'=>'_c365_date','orderby'=>'meta_value','order'=>'ASC')); }
+function c365_admin_events() { return get_posts(array('post_type'=>array('c365_event','c365_special_slot'),'posts_per_page'=>-1,'post_status'=>array('publish','draft','future','private'),'meta_key'=>'_c365_date','orderby'=>'meta_value','order'=>'ASC')); }
 function c365_status_label($status) { $labels=array('reserved'=>'予約確定・現地未収','paid'=>'支払済','pending_payment'=>'カード入力待ち','payment_processing'=>'Square確認中','payment_failed'=>'決済失敗','expired'=>'仮予約期限切れ','cancelled'=>'キャンセル','refund_pending'=>'返金処理中','refunded'=>'返金済');return $labels[$status]??$status; }
 function c365_admin_bookings() {
     global $wpdb;c365_admin_header('C365クルーズ 予約管理');$events=c365_admin_events();$selected=isset($_GET['event'])?absint($_GET['event']):0;
-    echo '<p>貸切は1枠1組、最大5名です。同じ船を使用する他プランの重複枠も、仮予約・確定済みの予約がある間は受付を停止します。</p><div class="vc-admin-grid">';
+    echo '<p>貸切は1枠1組、最大5名です。特別イベントは枠ごとの定員まで複数組を受け付けます。同じ船を使用する別の枠に仮予約・確定済みの予約がある場合、重複する枠は受付を停止します。</p><div class="vc-admin-grid">';
     foreach($events as $event){
         $totals=$wpdb->get_row($wpdb->prepare('SELECT COALESCE(SUM(passenger_count),0) AS passengers,COUNT(*) AS bookings FROM '.c365_table()." WHERE event_id=%d AND status IN ('reserved','paid')",$event->ID));$available=c365_available($event->ID);
         echo '<a class="vc-admin-card" href="'.esc_url(admin_url('admin.php?page=cruise-bookings&event='.$event->ID)).'"><h3>'.esc_html(c365_date('n/j（D） H:i',c365_event_time($event->ID))).'</h3><strong>'.esc_html(c365_departure_title($event->ID)).'</strong><p>確定：'.esc_html($totals->bookings).'組・'.esc_html($totals->passengers).'名<br>空き状況：'.($available?'空きあり':'受付不可').'</p></a>';
@@ -176,7 +176,15 @@ function c365_admin_action(){
                         if ($fee && $r->status !== 'paid') { $notice .= 'キャンセル料のお支払い方法は運営からご案内します。'; }
                     }
                     c365_audit($organizer?'organizer_cancelled':'customer_cancelled',$r->id);
-                    if(!isset($res)||!is_wp_error($res)){c365_queue_mail($r->email,'【C365クルーズ】キャンセルのお手続きについて', $r->customer_name." 様\n予約番号：".c365_booking_number($r)."\nプラン：".c365_departure_title($r->event_id)."\n\n".$notice."\nカードへの返金はカード会社の処理により反映まで日数がかかる場合があります。\n\n".c365_contact_email()." / C365クルーズ",'cancel_'.$r->public_id,$r->id);}
+                    if(!isset($res)||!is_wp_error($res)){
+                        $card_note = $r->payment_method === 'square' ? "\nカードへの返金はカード会社の処理により反映まで日数がかかる場合があります。" : '';
+                        $customer_notice = $notice;
+                        if (get_post_type($r->event_id) === 'c365_special_slot') {
+                            $customer_notice = '予約をキャンセルしました。';
+                            if ($fee) { $customer_notice .= 'キャンセル規定に基づき、運営からご案内します。'; }
+                        }
+                        c365_queue_mail($r->email,'【C365クルーズ】キャンセルのお手続きについて', $r->customer_name." 様\n予約番号：".c365_booking_number($r)."\nプラン：".c365_departure_title($r->event_id)."\n\n".$customer_notice.$card_note."\n\n".c365_contact_email()." / C365クルーズ",'cancel_'.$r->public_id,$r->id);
+                    }
                 }else{$notice='現在の予約状態では操作できません。Square処理中の場合は先に照合してください。';}
             }finally{c365_unlock();}
         }
