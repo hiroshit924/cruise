@@ -1,7 +1,7 @@
 <?php
 if (!defined('ABSPATH')) { exit; }
 
-$render_boat = static function ($selected_vessel, $capacity) use ($vessels) {
+$render_boat = static function ($selected_vessel, $capacity, $priority = C365_SPECIAL_MAX_PRIORITY) use ($vessels) {
     ?>
     <div class="c365-schedule-fields c365-schedule-boat" data-c365-boat>
         <label>船舶
@@ -21,6 +21,9 @@ $render_boat = static function ($selected_vessel, $capacity) use ($vessels) {
         </label>
         <label>定員（名）
             <input type="number" min="1" max="999" step="1" data-c365-capacity required value="<?php echo esc_attr($capacity); ?>">
+        </label>
+        <label>優先度
+            <input type="number" min="0" max="<?php echo esc_attr(C365_SPECIAL_MAX_PRIORITY); ?>" step="1" data-c365-priority required value="<?php echo esc_attr($priority); ?>" aria-describedby="c365-priority-help">
         </label>
         <button type="button" class="button" data-c365-remove-boat>この船を外す</button>
     </div>
@@ -43,7 +46,7 @@ $render_departure = static function ($departure) use ($render_boat, $vessels) {
             </label>
         </div>
         <div data-c365-boats>
-            <?php foreach ($departure['vessels'] as $id => $capacity) { $render_boat($id, $capacity); } ?>
+            <?php foreach ($departure['vessels'] as $id => $capacity) { $render_boat($id, $capacity, $departure['priorities'][$id] ?? C365_SPECIAL_MAX_PRIORITY); } ?>
         </div>
         <div class="c365-schedule-actions">
             <button type="button" class="button" data-c365-add-boat <?php disabled(!$vessels); ?>>船を追加</button>
@@ -56,6 +59,7 @@ $render_departure = static function ($departure) use ($render_boat, $vessels) {
 <section id="c365-special-schedule" aria-labelledby="c365-special-schedule-title" data-has-vessels="<?php echo $vessels ? '1' : '0'; ?>">
     <h3 id="c365-special-schedule-title">出航スケジュール（日本時間）</h3>
     <p>同じ時刻に出航する船は、1つの出航枠に追加してください。保存した開催日は通常の出航枠の新規予約受付を終日停止します。</p>
+    <p id="c365-priority-help">1組全員が乗れる船のうち、優先度の数値が小さい船から割り当てます。同じ優先度の船は空席が少ない方から埋めます。</p>
     <?php if (!$vessels) : ?>
         <p><a href="<?php echo esc_url(admin_url('post-new.php?post_type=c365_vessel')); ?>">使用船舶を登録</a>すると、出航枠に船を追加できます。</p>
     <?php endif; ?>

@@ -82,7 +82,8 @@
             minutes: departure.querySelector('[data-c365-duration]').value,
             vessels: Array.from(departure.querySelectorAll('[data-c365-boat]'), boat => ({
                 id: boat.querySelector('[data-c365-vessel]').value,
-                capacity: boat.querySelector('[data-c365-capacity]').value
+                capacity: boat.querySelector('[data-c365-capacity]').value,
+                priority: boat.querySelector('[data-c365-priority]').value
             }))
         })));
     });

@@ -1,6 +1,8 @@
 <?php
 if (!defined('ABSPATH')) { exit; }
 
+const C365_SPECIAL_MAX_PRIORITY = 999;
+
 add_action('init', function () {
     foreach (array('c365_special', 'c365_special_slot') as $type) {
         register_post_type($type, array('public' => false, 'rewrite' => false, 'query_var' => false));
@@ -140,14 +142,20 @@ function c365_special_seats_by_vessel($id, $start, $slot, $exclude_booking = 0) 
 
 function c365_special_assign_vessel($id, $start, $slot, $passengers, $booking = null) {
     $seats = c365_special_seats_by_vessel($id, $start, $slot, $booking->id ?? 0);
-    $preferred = (int) ($booking->vessel_id ?? 0);
-    if ($booking && ($seats[$preferred] ?? 0) >= $passengers) { return $preferred; }
+    $preferred = $booking ? (int) $booking->vessel_id : null;
+    $selected = null;
+    $best_priority = null;
     ksort($seats);
     asort($seats, SORT_NUMERIC);
     foreach ($seats as $vessel => $remaining) {
-        if ($remaining >= $passengers) { return $vessel; }
+        if ($remaining < $passengers) { continue; }
+        $priority = $slot['priorities'][$vessel] ?? C365_SPECIAL_MAX_PRIORITY;
+        if ($best_priority === null || $priority < $best_priority || ($priority === $best_priority && $vessel === $preferred)) {
+            $selected = $vessel;
+            $best_priority = $priority;
+        }
     }
-    return null;
+    return $selected;
 }
 
 add_action('admin_menu', function () {
@@ -180,7 +188,8 @@ function c365_special_admin() {
     foreach ($settings['slots'] as $slot_id => $slot) {
         $date_time = explode('T', get_post_meta($slot_id, '_c365_date', true), 2);
         $departures[] = array('date' => $date_time[0], 'time' => $date_time[1] ?? '',
-            'minutes' => $slot['minutes'], 'vessels' => c365_special_slot_vessels($slot));
+            'minutes' => $slot['minutes'], 'vessels' => c365_special_slot_vessels($slot),
+            'priorities' => $slot['priorities'] ?? array());
     }
     ?>
     <p><a class="button" href="<?php echo esc_url(c365_special_admin_url()); ?>">特別イベントを追加</a></p>
@@ -252,20 +261,26 @@ function c365_special_parse_schedule($input) {
             return new WP_Error('schedule', sprintf('%d番目の出航枠に船を追加してください。', $number));
         }
         $capacities = array();
+        $priorities = array();
         foreach ($boats as $boat) {
             $vessel = $boat->id ?? null;
             $capacity = $boat->capacity ?? null;
+            $priority = $boat->priority ?? (string) C365_SPECIAL_MAX_PRIORITY;
             if (!is_string($vessel) || !preg_match('/^(?:0|[1-9][0-9]{0,17})$/D', $vessel)
                 || ($vessel !== '0' && get_post_type((int) $vessel) !== 'c365_vessel')
                 || !is_string($capacity) || !ctype_digit($capacity) || (int) $capacity < 1 || (int) $capacity > 999) {
                 return new WP_Error('schedule', sprintf('%d番目の出航枠の船舶と定員を確認してください。', $number));
             }
+            if (!is_string($priority) || !ctype_digit($priority) || (int) $priority > C365_SPECIAL_MAX_PRIORITY) {
+                return new WP_Error('schedule', sprintf('%d番目の出航枠の優先度は0〜%dの整数で入力してください。', $number, C365_SPECIAL_MAX_PRIORITY));
+            }
             if (isset($capacities[$vessel]) || ($vessel === '0' && count($boats) !== 1)) {
                 return new WP_Error('schedule', sprintf('%d番目の出航枠では、同じ船の重複登録や「船舶未指定」と他の船の併用はできません。', $number));
             }
             $capacities[$vessel] = (int) $capacity;
+            $priorities[$vessel] = (int) $priority;
         }
-        $slots[$date] = array('minutes' => (int) $duration, 'vessels' => $capacities);
+        $slots[$date] = array('minutes' => (int) $duration, 'vessels' => $capacities, 'priorities' => $priorities);
     }
     ksort($slots);
     $end_by_vessel = array();
