@@ -15,7 +15,7 @@ function c365_admin_events() { return get_posts(array('post_type'=>array('c365_e
 function c365_status_label($status) { $labels=array('reserved'=>'予約確定・現地未収','paid'=>'支払済','pending_payment'=>'カード入力待ち','payment_processing'=>'Square確認中','payment_failed'=>'決済失敗','expired'=>'仮予約期限切れ','cancelled'=>'キャンセル','refund_pending'=>'返金処理中','refunded'=>'返金済');return $labels[$status]??$status; }
 function c365_admin_bookings() {
     global $wpdb;c365_admin_header('C365クルーズ 予約管理');$events=c365_admin_events();$selected=isset($_GET['event'])?absint($_GET['event']):0;
-    echo '<p>貸切は1枠1組、最大5名です。特別イベントは同じ組を1隻に割り当て、船ごとの定員まで受け付けます。貸切と特別イベントの空席は別々に判定します。</p><div class="vc-admin-grid">';
+    echo '<p>貸切は1枠1組、最大5名です。特別イベントは同じ組を1隻に割り当て、船ごとの定員まで受け付けます。特別イベントの開催日は通常の出航枠の新規受付を終日停止します。</p><div class="vc-admin-grid">';
     foreach($events as $event){
         $totals=$wpdb->get_row($wpdb->prepare('SELECT COALESCE(SUM(passenger_count),0) AS passengers,COUNT(*) AS bookings FROM '.c365_table()." WHERE event_id=%d AND status IN ('reserved','paid')",$event->ID));$available=c365_available($event->ID);
         echo '<a class="vc-admin-card" href="'.esc_url(admin_url('admin.php?page=cruise-bookings&event='.$event->ID)).'"><h3>'.esc_html(c365_date('n/j（D） H:i',c365_event_time($event->ID))).'</h3><strong>'.esc_html(c365_departure_title($event->ID)).'</strong><p>確定：'.esc_html($totals->bookings).'組・'.esc_html($totals->passengers).'名<br>空き状況：'.($available?'空きあり':'受付不可').'</p></a>';

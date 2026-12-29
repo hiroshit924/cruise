@@ -4,16 +4,21 @@
     const form = document.querySelector('#event-booking');
     if (!form) return;
 
-    const slots = form.elements.event;
+    const days = Array.from(form.querySelectorAll('[data-event-day]'));
+    const times = Array.from(form.querySelectorAll('[data-event-times]'));
+    const details = form.querySelector('[data-event-details]');
     const passengers = form.elements.passenger_count;
     const button = form.querySelector('button[type="submit"]');
     const status = document.querySelector('#event-status');
     const attempts = new Map();
     let session;
+    let submitting = false;
 
-    function updatePassengerLimit() {
-        const groupLimit = Number(slots.selectedOptions[0]?.dataset.groupLimit);
-        passengers.max = groupLimit || 999;
+    function updateSelectedDeparture() {
+        const departure = form.querySelector('input[name="event"]:checked:not(:disabled)');
+        details.hidden = !departure;
+        button.disabled = submitting || !departure;
+        if (departure) passengers.max = departure.dataset.groupLimit;
     }
 
     async function readResponse(url, options) {
@@ -53,9 +58,23 @@
         return attempt;
     }
 
-    slots.addEventListener('change', updatePassengerLimit);
-    button.disabled = false;
-    updatePassengerLimit();
+    form.addEventListener('click', event => {
+        const day = event.target.closest('[data-event-day]');
+        if (!day || submitting || day.getAttribute('aria-pressed') === 'true') return;
+        const departure = form.querySelector('input[name="event"]:checked');
+        if (departure) departure.checked = false;
+        for (const date of days) date.setAttribute('aria-pressed', String(date === day));
+        for (const panel of times) {
+            panel.hidden = panel.dataset.eventTimes !== day.dataset.eventDay;
+            panel.disabled = panel.hidden;
+        }
+        status.textContent = '';
+        updateSelectedDeparture();
+    });
+    form.addEventListener('change', event => {
+        if (event.target.name === 'event') updateSelectedDeparture();
+    });
+    updateSelectedDeparture();
 
     form.addEventListener('submit', async event => {
         event.preventDefault();
@@ -63,7 +82,8 @@
         const fields = new FormData(form);
         const slot = Number(fields.get('event'));
         const count = Number(fields.get('passenger_count'));
-        button.disabled = true;
+        submitting = true;
+        updateSelectedDeparture();
         status.removeAttribute('data-error');
         status.textContent = '予約を送信しています…';
         try {
@@ -85,12 +105,14 @@
                 ? 'この予約は取り消されています。予約番号 ' + booking.booking_number
                 : '予約が確定しました。予約番号 ' + booking.booking_number + '、'
                   + booking.passenger_count + '名。予約確認メールから内容の確認・変更ができます。';
+            status.focus();
         } catch (error) {
             status.setAttribute('data-error', '');
             status.textContent = error instanceof TypeError || error instanceof SyntaxError
                 ? '予約結果を確認できませんでした。同じ出航枠で再送してください。' : error.message;
         } finally {
-            if (!form.hidden) button.disabled = false;
+            submitting = false;
+            if (!form.hidden) updateSelectedDeparture();
         }
     });
 })();

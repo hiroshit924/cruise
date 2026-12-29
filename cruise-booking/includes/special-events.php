@@ -14,6 +14,20 @@ function c365_special_settings($event) {
     );
 }
 
+function c365_special_has_departure_on($timestamp) {
+    $slots = get_posts(array(
+        'post_type' => 'c365_special_slot', 'post_status' => 'private', 'numberposts' => -1,
+        'meta_key' => '_c365_date', 'meta_value' => c365_date('Y-m-d', $timestamp) . 'T', 'meta_compare' => 'LIKE',
+    ));
+    foreach ($slots as $slot) {
+        $event = (int) $slot->post_parent;
+        if (!$event || get_post_type($event) !== 'c365_special' || get_post_status($event) !== 'private') { continue; }
+        $settings = c365_special_settings($event);
+        if (isset($settings['slots'][$slot->ID])) { return true; }
+    }
+    return false;
+}
+
 function c365_special_url($event, $token) {
     $invite = $event . '/' . $token;
     return get_option('permalink_structure') ? home_url('/special-cruise/' . $invite . '/')
@@ -73,6 +87,7 @@ function c365_special_slot_choices($settings, $exclude_booking = 0) {
         $time = c365_date(c365_date('Y-m-d', $start) === c365_date('Y-m-d', $end) ? 'H:i' : 'n月j日 H:i', $end);
         $seats = c365_special_seats_by_vessel($id, $start, $slot, $exclude_booking);
         $slots[$id] = array('label' => c365_date('Y年n月j日 H:i', $start) . '〜' . $time,
+            'start' => $start, 'arrival' => $time,
             'remaining' => array_sum($seats), 'group_limit' => $seats ? max($seats) : 0);
     }
     return $slots;
@@ -136,7 +151,13 @@ function c365_special_assign_vessel($id, $start, $slot, $passengers, $booking = 
 }
 
 add_action('admin_menu', function () {
-    add_submenu_page('cruise-bookings', '特別イベント', '特別イベント', 'manage_options', 'cruise-special-events', 'c365_special_admin');
+    $screen = add_submenu_page('cruise-bookings', '特別イベント', '特別イベント', 'manage_options', 'cruise-special-events', 'c365_special_admin');
+    if ($screen) {
+        add_action('load-' . $screen, function () {
+            wp_enqueue_style('c365-special-schedule', C365_BOOKING_URL . 'assets/admin-special-schedule.css', array(), C365_BOOKING_VERSION);
+            wp_enqueue_script('c365-special-schedule', C365_BOOKING_URL . 'assets/admin-special-schedule.js', array(), C365_BOOKING_VERSION, true);
+        });
+    }
 });
 
 function c365_special_admin_url($id = 0) {
@@ -151,13 +172,15 @@ function c365_special_admin() {
     }
     $settings = c365_special_settings($id);
     $events = get_posts(array('post_type' => 'c365_special', 'post_status' => 'private', 'numberposts' => -1));
-    $vessels = get_posts(array('post_type' => 'c365_vessel', 'post_status' => 'publish', 'numberposts' => -1, 'orderby' => 'title', 'order' => 'ASC'));
-    $lines = array();
+    $vessels = array();
+    foreach (get_posts(array('post_type' => 'c365_vessel', 'post_status' => 'publish', 'numberposts' => -1, 'orderby' => 'title', 'order' => 'ASC')) as $vessel) {
+        $vessels[$vessel->ID] = get_the_title($vessel);
+    }
+    $departures = array();
     foreach ($settings['slots'] as $slot_id => $slot) {
-        $date = str_replace('T', ', ', get_post_meta($slot_id, '_c365_date', true));
-        foreach (c365_special_slot_vessels($slot) as $vessel => $capacity) {
-            $lines[] = $date . ', ' . $slot['minutes'] . ', ' . $capacity . ($vessel ? ', ' . $vessel : '');
-        }
+        $date_time = explode('T', get_post_meta($slot_id, '_c365_date', true), 2);
+        $departures[] = array('date' => $date_time[0], 'time' => $date_time[1] ?? '',
+            'minutes' => $slot['minutes'], 'vessels' => c365_special_slot_vessels($slot));
     }
     ?>
     <p><a class="button" href="<?php echo esc_url(c365_special_admin_url()); ?>">特別イベントを追加</a></p>
@@ -171,11 +194,23 @@ function c365_special_admin() {
     <?php endif; ?>
     <h2><?php echo $id ? 'イベントを編集' : 'イベントを追加'; ?></h2>
     <?php if ($settings['invite']) : ?>
-        <p><label for="c365-invitation">共有用URL</label><br>
-            <input id="c365-invitation" class="large-text" type="url" readonly value="<?php echo esc_attr(c365_special_url($id, $settings['invite'])); ?>"></p>
-        <p>URLを知っている人は予約ページを開けます。共有先を変更するときは、下のチェック欄からURLを再発行できます。</p>
+        <?php $url = c365_special_url($id, $settings['invite']); ?>
+        <div class="c365-invitation">
+            <h3><label for="c365-invitation">グループ共有URL</label></h3>
+            <input id="c365-invitation" class="large-text" type="url" readonly value="<?php echo esc_attr($url); ?>">
+            <p>全開催日で共通のURLです。参加者はこのページから希望日を選べます。</p>
+            <div class="c365-invitation-actions">
+                <button type="button" class="button" data-c365-copy-url>URLをコピー</button>
+                <?php if ($settings['enabled']) : ?>
+                    <a class="button" href="<?php echo esc_url($url); ?>" target="_blank" rel="noopener noreferrer">予約ページを開く</a>
+                <?php else : ?>
+                    <span>受付停止中</span>
+                <?php endif; ?>
+                <span role="status" data-c365-copy-status></span>
+            </div>
+        </div>
     <?php endif; ?>
-    <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>" class="vc-admin-form">
+    <form id="c365-special-event" method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>" class="vc-admin-form">
         <?php wp_nonce_field('c365_save_special_' . $id); ?>
         <input type="hidden" name="action" value="c365_save_special">
         <input type="hidden" name="special" value="<?php echo esc_attr($id); ?>">
@@ -183,55 +218,55 @@ function c365_special_admin() {
         <label>イベント名 <input name="title" type="text" maxlength="160" required value="<?php echo esc_attr($settings['title']); ?>"></label>
         <label>案内文 <textarea name="description" rows="5" maxlength="6000"><?php echo esc_textarea($settings['description']); ?></textarea></label>
         <label>運営用料金（1名あたり・税込・円） <input name="price" type="number" min="0" max="1000000" required value="<?php echo esc_attr($settings['price']); ?>"></label>
-        <label>出航スケジュール（日本時間）
-            <textarea name="schedule" rows="8" maxlength="12000" aria-describedby="c365-schedule-format" placeholder="2027-06-05, 13:00, 45, 8, 123"><?php echo esc_textarea(implode("\n", $lines)); ?></textarea>
-        </label>
-        <p id="c365-schedule-format">船1隻につき1行で「開催日 YYYY-MM-DD, 出航時刻 HH:MM, 所要時間（分）, その船の定員（名）, 船舶ID」を入力してください。同時に出る船は日時と所要時間をそろえ、定員と船舶IDをそれぞれ入力します。</p>
-        <p>登録済みの船舶ID</p>
-        <?php if ($vessels) : ?>
-            <ul><?php foreach ($vessels as $vessel) : ?>
-                <li><?php echo esc_html($vessel->ID . ' — ' . get_the_title($vessel)); ?></li>
-            <?php endforeach; ?></ul>
-        <?php else : ?>
-            <p>「使用船舶」から船を登録してください。</p>
-        <?php endif; ?>
-        <p>予約履歴のある枠は削除や所要時間の変更ができません。その枠で予約履歴のある船は取り外しや定員の削減ができません。</p>
+        <?php require C365_BOOKING_PATH . 'templates/admin-special-schedule.php'; ?>
         <label><input name="enabled" type="checkbox" value="1" <?php checked($settings['enabled']); ?>> 特別イベントの予約受付を有効にする</label>
         <?php if ($settings['invite']) : ?>
             <label><input name="rotate" type="checkbox" value="1"> 共有用URLを再発行する（以前のURLは無効になります）</label>
         <?php endif; ?>
-        <?php submit_button('保存'); ?>
+        <?php submit_button('保存', 'primary', 'submit', true, array('disabled' => 'disabled')); ?>
     </form></div>
     <?php
 }
 
 function c365_special_parse_schedule($input) {
-    $lines = preg_split('/\R/', trim($input), -1, PREG_SPLIT_NO_EMPTY);
+    $rows = json_decode($input);
+    if (!is_array($rows)) { return new WP_Error('schedule', 'スケジュールを確認してください。'); }
+    if (count($rows) > 120) { return new WP_Error('schedule', '出航枠は120件まで登録できます。'); }
     $slots = array();
-    foreach ($lines as $index => $line) {
-        if (trim($line) === '') { continue; }
-        $fields = array_map('trim', explode(',', $line));
-        if (in_array(count($fields), array(4, 5), true) && preg_match('/^[2-9][0-9]{3}-[0-9]{2}-[0-9]{2}$/D', $fields[0])
-            && preg_match('/^[0-9]{2}:[0-9]{2}$/D', $fields[1]) && ctype_digit($fields[2]) && ctype_digit($fields[3])) {
-            $date = $fields[0] . 'T' . $fields[1];
-            $start = DateTimeImmutable::createFromFormat('!Y-m-d\TH:i', $date, c365_tokyo());
-            $minutes = (int) $fields[2];
-            $capacity = (int) $fields[3];
-            $vessel = isset($fields[4]) ? (int) $fields[4] : 0;
-            $valid_vessel = !isset($fields[4]) || (preg_match('/^[1-9][0-9]{0,17}$/D', $fields[4]) && get_post_type($vessel) === 'c365_vessel');
-            $slot = $slots[$date] ?? array('minutes' => $minutes, 'vessels' => array());
-            if ($start && $start->format('Y-m-d\TH:i') === $date && $valid_vessel
-                && $minutes >= 1 && $minutes <= 1440 && $capacity >= 1 && $capacity <= 999
-                && $slot['minutes'] === $minutes && !isset($slot['vessels'][$vessel])
-                && ($vessel ? !isset($slot['vessels'][0]) : !$slot['vessels'])) {
-                $slot['vessels'][$vessel] = $capacity;
-                $slots[$date] = $slot;
-                continue;
-            }
+    foreach ($rows as $index => $row) {
+        $day = $row->date ?? null;
+        $time = $row->time ?? null;
+        $duration = $row->minutes ?? null;
+        $boats = $row->vessels ?? null;
+        $number = $index + 1;
+        if (!is_string($day) || !preg_match('/^[2-9][0-9]{3}-[0-9]{2}-[0-9]{2}$/D', $day) || !c365_read_departure_date($day)
+            || !is_string($time) || !preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/D', $time)
+            || !is_string($duration) || !ctype_digit($duration) || (int) $duration < 1 || (int) $duration > 1440) {
+            return new WP_Error('schedule', sprintf('%d番目の出航枠の日時と所要時間を確認してください。', $number));
         }
-        return new WP_Error('schedule', sprintf('%d行目の日時・所要時間・定員・船舶IDを確認してください。同じ枠に同じ船は登録できません。', $index + 1));
+        $date = $day . 'T' . $time;
+        if (isset($slots[$date])) {
+            return new WP_Error('schedule', sprintf('%d番目の出航日時は登録済みです。同時に出る船は1つの出航枠に追加してください。', $number));
+        }
+        if (!is_array($boats) || !$boats) {
+            return new WP_Error('schedule', sprintf('%d番目の出航枠に船を追加してください。', $number));
+        }
+        $capacities = array();
+        foreach ($boats as $boat) {
+            $vessel = $boat->id ?? null;
+            $capacity = $boat->capacity ?? null;
+            if (!is_string($vessel) || !preg_match('/^(?:0|[1-9][0-9]{0,17})$/D', $vessel)
+                || ($vessel !== '0' && get_post_type((int) $vessel) !== 'c365_vessel')
+                || !is_string($capacity) || !ctype_digit($capacity) || (int) $capacity < 1 || (int) $capacity > 999) {
+                return new WP_Error('schedule', sprintf('%d番目の出航枠の船舶と定員を確認してください。', $number));
+            }
+            if (isset($capacities[$vessel]) || ($vessel === '0' && count($boats) !== 1)) {
+                return new WP_Error('schedule', sprintf('%d番目の出航枠では、同じ船の重複登録や「船舶未指定」と他の船の併用はできません。', $number));
+            }
+            $capacities[$vessel] = (int) $capacity;
+        }
+        $slots[$date] = array('minutes' => (int) $duration, 'vessels' => $capacities);
     }
-    if (count($slots) > 120) { return new WP_Error('schedule', '出航枠は120件まで登録できます。'); }
     ksort($slots);
     $end_by_vessel = array();
     $latest_end = 0;
@@ -265,8 +300,8 @@ function c365_special_save($id, $input) {
     $description = is_string($input['description'] ?? null) ? sanitize_textarea_field(mb_substr($input['description'], 0, 6000)) : '';
     $price = c365_string($input, 'price', 12);
     $enabled = ($input['enabled'] ?? '') === '1';
-    $schedule = $input['schedule'] ?? null;
-    if (!$title || !ctype_digit($price) || (int) $price > 1000000 || !is_string($schedule) || strlen($schedule) > 12000) {
+    $schedule = $input['schedule_form'] ?? null;
+    if (!$title || !ctype_digit($price) || (int) $price > 1000000 || !is_string($schedule) || strlen($schedule) > 120000) {
         return new WP_Error('input', 'イベント名・料金・スケジュールを確認してください。');
     }
     $schedule = c365_special_parse_schedule($schedule);

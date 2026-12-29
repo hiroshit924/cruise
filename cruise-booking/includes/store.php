@@ -103,6 +103,9 @@ function c365_price($event) {
         || get_post_type($event) !== 'c365_event' || get_post_status($plan) !== 'publish' || get_post_type($plan) !== 'c365_plan') {
         return c365_error('closed', 'この出航枠の予約受付は終了しました。', 409);
     }
+    if (c365_special_has_departure_on($start)) {
+        return c365_error('closed', '特別イベント開催日のため、通常の出航枠は予約できません。', 409);
+    }
     $price = (int) get_post_meta($plan, '_c365_charter_price', true);
     if ($price <= 0) { return c365_error('price_missing', '料金はお問い合わせください。', 409); }
     return array('amount' => $price, 'currency' => 'JPY');
@@ -135,6 +138,7 @@ function c365_available($event) {
         return $settings['enabled'] && $slot && $start > time() + 30 * MINUTE_IN_SECONDS
             && c365_site_ready(true) && (bool) c365_special_seats_by_vessel($event, $start, $slot);
     }
+    if (c365_special_has_departure_on($start)) { return false; }
     $table = c365_table();
     $conflict = $wpdb->get_var($wpdb->prepare(
         "SELECT id FROM $table WHERE departure_at < %s AND arrival_at > %s
