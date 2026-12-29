@@ -23,7 +23,7 @@ function c365_special_managed_booking($key) {
 }
 
 function c365_special_booking_revision($booking) {
-    return hash('sha256', implode(':', array($booking->event_id, $booking->passenger_count, $booking->status, $booking->updated_at)));
+    return hash('sha256', implode(':', array($booking->event_id, $booking->vessel_id ?? 0, $booking->passenger_count, $booking->status, $booking->updated_at)));
 }
 
 function c365_special_can_cancel($booking, DateTimeImmutable $now) {
@@ -153,11 +153,12 @@ function c365_special_manage_update($id, $input) {
             if ($event === (int) $booking->event_id && $count === (int) $booking->passenger_count) {
                 return '現在の予約内容に変更はありません。';
             }
-            if (c365_special_remaining($event, $start, $slot, $booking->id) < $count) {
-                return new WP_Error('full', 'ご希望の人数分の空席がありません。出航枠または人数をお選び直しください。');
+            $vessel = c365_special_assign_vessel($event, $start, $slot, $count, $booking);
+            if ($vessel === null) {
+                return new WP_Error('full', '全員が同じ船に乗れる空席がありません。出航枠または人数をお選び直しください。');
             }
             $changes += array(
-                'event_id' => $event, 'passenger_count' => $count,
+                'event_id' => $event, 'vessel_id' => $vessel, 'passenger_count' => $count,
                 'departure_at' => gmdate('Y-m-d H:i:s', $start),
                 'arrival_at' => gmdate('Y-m-d H:i:s', $start + $slot['minutes'] * MINUTE_IN_SECONDS),
                 'amount' => intdiv((int) $booking->amount, max(1, (int) $booking->passenger_count)) * $count,
@@ -187,6 +188,8 @@ function c365_special_manage_notice($booking, $label) {
         '乗船人数：' . $booking->passenger_count . '名',
         'お問い合わせ：' . c365_contact_email(),
     ));
+    $vessel = c365_booking_vessel_name($booking);
+    if ($vessel) { $body .= "\n船舶：" . $vessel; }
     if ($booking->status === 'cancelled' && (int) $booking->cancellation_fee) {
         $body .= "\nキャンセル規定に基づき、運営からご案内します。";
     }

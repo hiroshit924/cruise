@@ -12,8 +12,8 @@
     let session;
 
     function updatePassengerLimit() {
-        const remaining = Number(slots.selectedOptions[0]?.dataset.remaining);
-        passengers.max = remaining || 999;
+        const groupLimit = Number(slots.selectedOptions[0]?.dataset.groupLimit);
+        passengers.max = groupLimit || 999;
     }
 
     async function readResponse(url, options) {

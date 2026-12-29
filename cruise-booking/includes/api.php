@@ -105,7 +105,8 @@ function c365_api_reserve($request, $special = false) {
                 return c365_error('closed', 'この出航枠の予約受付は終了しました。', 409);
             }
             $total = $invitation['settings']['price'] * $passengers;
-            $available = c365_special_remaining($event, $start, $slot) >= $passengers;
+            $vessel = c365_special_assign_vessel($event, $start, $slot, $passengers);
+            $available = $vessel !== null;
         } else {
             $price = c365_price($event);
             if (is_wp_error($price)) { return $price; }
@@ -121,7 +122,7 @@ function c365_api_reserve($request, $special = false) {
             return c365_error('price_changed', '料金が変わりました。貸切料金を確認してください。', 409);
         }
         if (!$available) {
-            return c365_error('full', $special ? '選択した出航枠の空席が足りません。空席状況を再確認してください。' : '選択した出航枠は満席です。別の時間をお選びください。', 409);
+            return c365_error('full', $special ? '全員が同じ船に乗れる空席がありません。別の出航枠をお選びください。' : '選択した出航枠は満席です。別の時間をお選びください。', 409);
         }
 
         $now = gmdate('Y-m-d H:i:s');
@@ -137,6 +138,7 @@ function c365_api_reserve($request, $special = false) {
             'created_at' => $now, 'updated_at' => $now,
         );
         if ($special) {
+            $row['vessel_id'] = $vessel;
             $r = c365_special_insert_booking($row);
             return is_wp_error($r) ? $r : c365_api_response(c365_public_booking($r), 201);
         }

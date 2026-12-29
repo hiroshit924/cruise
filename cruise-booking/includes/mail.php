@@ -90,6 +90,7 @@ function c365_booking_notice($r, $schedule = true) {
     $test = $r->payment_method === 'square' && $r->square_mode === 'sandbox';
     if ($test) { $payment = 'Square Sandboxテスト決済完了（請求なし）'; }
     $subject_label = $test ? '【テスト予約】' : '';
+    $vessel = c365_booking_vessel_name($r);
     $lines = array(
         $r->customer_name . ' 様', '', 'C365クルーズのご予約ありがとうございます。', '',
         '予約番号：' . c365_booking_number($r),
@@ -98,6 +99,7 @@ function c365_booking_notice($r, $schedule = true) {
         $special ? '帰港：' . c365_date('Y年n月j日 H:i', strtotime($r->arrival_at . ' UTC')) . '（日本時間）' : null,
         '集合：' . c365_date('H:i', $start - 30 * MINUTE_IN_SECONDS) . 'までにC365（横浜市中区福富町西通44-2）',
         '乗船人数：' . $r->passenger_count . '名',
+        $vessel ? '船舶：' . $vessel : null,
         $special ? null : '貸切料金：' . number_format($r->amount) . '円',
         $special ? null : 'お支払い：' . $payment, '',
         'キャンセル条件：' . $r->policy_text,

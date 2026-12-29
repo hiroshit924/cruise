@@ -32,7 +32,7 @@ $js = add_query_arg('ver', C365_BOOKING_VERSION, C365_BOOKING_URL . 'assets/spec
                     <li><?php echo esc_html($slot['label']); ?>（空席なし）</li>
                 <?php endforeach; ?></ul><?php endif; ?>
             <?php else : ?>
-                <p>日時は日本時間です。予約は出航30分前まで受け付けます。</p>
+                <p>日時は日本時間です。同じ予約の方は全員同じ船に乗船します。予約は出航30分前まで受け付けます。</p>
                 <noscript><p>予約フォームを利用するには JavaScript を有効にしてください。</p></noscript>
                 <form id="event-booking" method="post"
                     data-invite="<?php echo esc_attr($invite); ?>"
@@ -43,8 +43,8 @@ $js = add_query_arg('ver', C365_BOOKING_VERSION, C365_BOOKING_URL . 'assets/spec
                             <select name="event" required>
                                 <option value="">出航日時を選択</option>
                                 <?php foreach ($slots as $id => $slot) : ?>
-                                    <option value="<?php echo esc_attr($id); ?>" data-remaining="<?php echo esc_attr($slot['remaining']); ?>" <?php disabled($slot['remaining'], 0); ?>><?php
-                                        echo esc_html($slot['label'] . ($slot['remaining'] ? '（残り' . $slot['remaining'] . '名）' : '（空席なし）'));
+                                    <option value="<?php echo esc_attr($id); ?>" data-group-limit="<?php echo esc_attr($slot['group_limit']); ?>" <?php disabled($slot['group_limit'], 0); ?>><?php
+                                        echo esc_html(c365_special_slot_option($slot));
                                     ?></option>
                                 <?php endforeach; ?>
                             </select>

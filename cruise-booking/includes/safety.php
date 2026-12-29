@@ -21,6 +21,13 @@ function c365_register_vessels() {
 }
 add_action('init', 'c365_register_vessels', 5);
 
+add_filter('pre_delete_post', function ($delete, $post) {
+    global $wpdb;
+    if ($post->post_type !== 'c365_vessel') { return $delete; }
+    $booking = $wpdb->get_var($wpdb->prepare('SELECT id FROM ' . c365_table() . ' WHERE vessel_id=%d LIMIT 1', $post->ID));
+    return $booking || $wpdb->last_error ? false : $delete;
+}, 10, 2);
+
 function c365_vessel_fields() {
     return array(
         'number' => '船舶番号',

@@ -281,6 +281,6 @@ function c365_has_reservations($event) {
 }
 
 add_filter('pre_delete_post', function ($delete, $post) {
-    if ($post->post_type === 'c365_event' && c365_has_reservations($post->ID)) { return false; }
+    if (in_array($post->post_type, array('c365_event', 'c365_special_slot'), true) && c365_has_reservations($post->ID)) { return false; }
     return $delete;
 }, 10, 2);

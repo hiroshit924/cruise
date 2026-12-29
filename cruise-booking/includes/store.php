@@ -11,6 +11,7 @@ function c365_install_tables() {
       request_id varchar(36) NOT NULL,
       token_hash varchar(64) NOT NULL,
       event_id bigint unsigned NOT NULL,
+      vessel_id bigint unsigned NOT NULL DEFAULT 0,
       customer_name varchar(160) NOT NULL,
       email varchar(254) NOT NULL,
       phone varchar(32) NOT NULL,
@@ -38,6 +39,7 @@ function c365_install_tables() {
       UNIQUE KEY public_id (public_id),
       UNIQUE KEY request_id (request_id),
       KEY event_status (event_id,status),
+      KEY vessel_id (vessel_id),
       KEY sailing_window (departure_at,arrival_at),
       KEY email (email(160)),
       KEY payment_id (payment_id(160))
@@ -68,7 +70,9 @@ function c365_install_tables() {
       PRIMARY KEY  (id),
       KEY booking_id (booking_id)
     ) $charset;");
-    update_option('c365_db_version', C365_BOOKING_VERSION, false);
+    if ($wpdb->get_var("SHOW COLUMNS FROM $bookings WHERE Field='vessel_id'")) {
+        update_option('c365_db_version', C365_BOOKING_VERSION, false);
+    }
 }
 function c365_audit($action, $booking = 0) { global $wpdb; $wpdb->insert(c365_table('audit'), array('booking_id' => $booking, 'user_id' => get_current_user_id(), 'action' => sanitize_key($action), 'created_at' => gmdate('Y-m-d H:i:s'))); }
 function c365_policy_text() {
@@ -104,7 +108,7 @@ function c365_price($event) {
     return array('amount' => $price, 'currency' => 'JPY');
 }
 
-/** All plans use the same boat, so capacity checks and payment transitions share one lock. */
+/** Serialize capacity checks, vessel assignments and payment transitions across bookings. */
 function c365_lock() {
     global $wpdb;
     return (int) $wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s, 5)', 'cruise_boat_' . md5(DB_NAME . ':' . c365_table()))) === 1;
@@ -129,17 +133,22 @@ function c365_available($event) {
         $settings = c365_special_settings(wp_get_post_parent_id($event));
         $slot = $settings['slots'][$event] ?? null;
         return $settings['enabled'] && $slot && $start > time() + 30 * MINUTE_IN_SECONDS
-            && c365_site_ready(true) && c365_special_remaining($event, $start, $slot) > 0;
+            && c365_site_ready(true) && (bool) c365_special_seats_by_vessel($event, $start, $slot);
     }
     $table = c365_table();
     $conflict = $wpdb->get_var($wpdb->prepare(
         "SELECT id FROM $table WHERE departure_at < %s AND arrival_at > %s
-        AND (status IN ('reserved','paid','payment_processing','refund_pending') OR (status='pending_payment' AND expires_at >= %s)) LIMIT 1",
+        AND (status IN ('reserved','paid','payment_processing','refund_pending') OR (status='pending_payment' AND expires_at >= %s))
+        AND NOT EXISTS (SELECT 1 FROM {$wpdb->posts} p WHERE p.ID=$table.event_id AND p.post_type='c365_special_slot') LIMIT 1",
         gmdate('Y-m-d H:i:s', $start + HOUR_IN_SECONDS), gmdate('Y-m-d H:i:s', $start), gmdate('Y-m-d H:i:s')
     ));
     return !$conflict && !$wpdb->last_error;
 }
 function c365_booking($id) { global $wpdb; return $wpdb->get_row($wpdb->prepare('SELECT * FROM ' . c365_table() . ' WHERE id=%d', $id)); }
+function c365_booking_vessel_name($booking) {
+    $vessel = (int) ($booking->vessel_id ?? 0);
+    return $vessel ? (get_the_title($vessel) ?: '船舶 #' . $vessel) : '';
+}
 function c365_booking_number($booking) {
     return 'C365-' . str_pad((string) $booking->id, 6, '0', STR_PAD_LEFT);
 }

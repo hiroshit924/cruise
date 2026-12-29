@@ -5,6 +5,7 @@ $css = add_query_arg('ver', C365_BOOKING_VERSION, C365_BOOKING_URL . 'assets/spe
 $nonce = wp_create_nonce($nonce_action);
 $departure = c365_date('Y年n月j日 H:i', strtotime($booking->departure_at . ' UTC'));
 $arrival = c365_date('Y年n月j日 H:i', strtotime($booking->arrival_at . ' UTC'));
+$vessel = c365_booking_vessel_name($booking);
 ?>
 <!doctype html>
 <html lang="ja">
@@ -33,6 +34,7 @@ $arrival = c365_date('Y年n月j日 H:i', strtotime($booking->arrival_at . ' UTC'
                 <dt>出航（日本時間）</dt><dd><?php echo esc_html($departure); ?></dd>
                 <dt>帰港（日本時間）</dt><dd><?php echo esc_html($arrival); ?></dd>
                 <dt>乗船人数</dt><dd><?php echo esc_html($booking->passenger_count); ?>名</dd>
+                <?php if ($vessel) : ?><dt>船舶</dt><dd><?php echo esc_html($vessel); ?></dd><?php endif; ?>
             </dl>
             <?php if (!$slots && $can_cancel) : ?>
                 <p>出航枠・乗船人数の変更をご希望の場合は運営へお問い合わせください。</p>
@@ -52,7 +54,7 @@ $arrival = c365_date('Y年n月j日 H:i', strtotime($booking->arrival_at . ' UTC'
                         <select name="departure" required>
                             <?php foreach ($slots as $id => $slot) : ?>
                             <option value="<?php echo esc_attr($id); ?>" <?php selected($id, (int) $booking->event_id); ?> <?php disabled($slot['remaining'], 0); ?>>
-                                <?php echo esc_html($slot['label'] . ($slot['remaining'] ? '（予約可能 ' . $slot['remaining'] . '名）' : '（空席なし）')); ?>
+                                <?php echo esc_html(c365_special_slot_option($slot)); ?>
                             </option>
                             <?php endforeach; ?>
                         </select>

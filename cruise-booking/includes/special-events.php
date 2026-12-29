@@ -71,24 +71,68 @@ function c365_special_slot_choices($settings, $exclude_booking = 0) {
         if ($start <= time() + 30 * MINUTE_IN_SECONDS) { continue; }
         $end = $start + $slot['minutes'] * MINUTE_IN_SECONDS;
         $time = c365_date(c365_date('Y-m-d', $start) === c365_date('Y-m-d', $end) ? 'H:i' : 'n月j日 H:i', $end);
+        $seats = c365_special_seats_by_vessel($id, $start, $slot, $exclude_booking);
         $slots[$id] = array('label' => c365_date('Y年n月j日 H:i', $start) . '〜' . $time,
-            'remaining' => c365_special_remaining($id, $start, $slot, $exclude_booking));
+            'remaining' => array_sum($seats), 'group_limit' => $seats ? max($seats) : 0);
     }
     return $slots;
 }
 
-function c365_special_remaining($id, $start, $slot, $exclude_booking = 0) {
+function c365_special_slot_vessels($slot) {
+    return $slot['vessels'] ?? array(0 => $slot['capacity']);
+}
+
+function c365_special_slot_option($slot) {
+    if (!$slot['remaining']) { return $slot['label'] . '（空席なし）'; }
+    if ($slot['remaining'] === $slot['group_limit']) { return $slot['label'] . '（残り' . $slot['remaining'] . '名）'; }
+    return $slot['label'] . '（残り' . $slot['remaining'] . '席・1組最大' . $slot['group_limit'] . '名）';
+}
+
+function c365_special_seats_by_vessel($id, $start, $slot, $exclude_booking = 0) {
     global $wpdb;
     $table = c365_table();
-    $counts = $wpdb->get_row($wpdb->prepare(
-        "SELECT COALESCE(SUM(CASE WHEN event_id=%d THEN passenger_count ELSE 0 END),0) AS booked,
-         COUNT(CASE WHEN event_id<>%d THEN 1 END) AS conflicts
-         FROM $table WHERE id<>%d AND departure_at < %s AND arrival_at > %s
-         AND (status IN ('reserved','paid','payment_processing','refund_pending') OR (status='pending_payment' AND expires_at >= %s))",
-        $id, $id, $exclude_booking, gmdate('Y-m-d H:i:s', $start + $slot['minutes'] * MINUTE_IN_SECONDS),
+    $remaining = c365_special_slot_vessels($slot);
+    $unassigned = isset($remaining[0]);
+    foreach (array_keys($remaining) as $vessel) {
+        if ($vessel && get_post_status($vessel) !== 'publish') { unset($remaining[$vessel]); }
+    }
+    if (!$remaining) { return array(); }
+    $counts = $wpdb->get_results($wpdb->prepare(
+        "SELECT r.event_id, r.vessel_id, SUM(r.passenger_count) AS booked
+         FROM $table r INNER JOIN {$wpdb->posts} p ON p.ID=r.event_id AND p.post_type='c365_special_slot'
+         WHERE r.id<>%d AND r.departure_at < %s AND r.arrival_at > %s
+         AND (r.status IN ('reserved','paid','payment_processing','refund_pending') OR (r.status='pending_payment' AND r.expires_at >= %s))
+         GROUP BY r.event_id, r.vessel_id",
+        $exclude_booking, gmdate('Y-m-d H:i:s', $start + $slot['minutes'] * MINUTE_IN_SECONDS),
         gmdate('Y-m-d H:i:s', $start), gmdate('Y-m-d H:i:s')
     ));
-    return !$counts || (int) $counts->conflicts ? 0 : max(0, $slot['capacity'] - (int) $counts->booked);
+    if ($wpdb->last_error) { return array(); }
+    foreach ($counts as $count) {
+        $vessel = (int) $count->vessel_id;
+        $same_slot = (int) $count->event_id === $id;
+        // An older reservation without a boat still reserves an unspecified boat for that sailing.
+        if ((!$vessel && !$unassigned) || ($unassigned && !$same_slot)) { return array(); }
+        if ($unassigned) { $vessel = 0; }
+        if (!isset($remaining[$vessel])) { continue; }
+        if (!$same_slot) {
+            unset($remaining[$vessel]);
+        } else {
+            $remaining[$vessel] -= (int) $count->booked;
+        }
+    }
+    return array_filter($remaining, static function ($seats) { return $seats > 0; });
+}
+
+function c365_special_assign_vessel($id, $start, $slot, $passengers, $booking = null) {
+    $seats = c365_special_seats_by_vessel($id, $start, $slot, $booking->id ?? 0);
+    $preferred = (int) ($booking->vessel_id ?? 0);
+    if ($booking && ($seats[$preferred] ?? 0) >= $passengers) { return $preferred; }
+    ksort($seats);
+    asort($seats, SORT_NUMERIC);
+    foreach ($seats as $vessel => $remaining) {
+        if ($remaining >= $passengers) { return $vessel; }
+    }
+    return null;
 }
 
 add_action('admin_menu', function () {
@@ -107,9 +151,13 @@ function c365_special_admin() {
     }
     $settings = c365_special_settings($id);
     $events = get_posts(array('post_type' => 'c365_special', 'post_status' => 'private', 'numberposts' => -1));
+    $vessels = get_posts(array('post_type' => 'c365_vessel', 'post_status' => 'publish', 'numberposts' => -1, 'orderby' => 'title', 'order' => 'ASC'));
     $lines = array();
     foreach ($settings['slots'] as $slot_id => $slot) {
-        $lines[] = str_replace('T', ', ', get_post_meta($slot_id, '_c365_date', true)) . ', ' . $slot['minutes'] . ', ' . $slot['capacity'];
+        $date = str_replace('T', ', ', get_post_meta($slot_id, '_c365_date', true));
+        foreach (c365_special_slot_vessels($slot) as $vessel => $capacity) {
+            $lines[] = $date . ', ' . $slot['minutes'] . ', ' . $capacity . ($vessel ? ', ' . $vessel : '');
+        }
     }
     ?>
     <p><a class="button" href="<?php echo esc_url(c365_special_admin_url()); ?>">特別イベントを追加</a></p>
@@ -136,10 +184,18 @@ function c365_special_admin() {
         <label>案内文 <textarea name="description" rows="5" maxlength="6000"><?php echo esc_textarea($settings['description']); ?></textarea></label>
         <label>運営用料金（1名あたり・税込・円） <input name="price" type="number" min="0" max="1000000" required value="<?php echo esc_attr($settings['price']); ?>"></label>
         <label>出航スケジュール（日本時間）
-            <textarea name="schedule" rows="8" maxlength="12000" aria-describedby="c365-schedule-format" placeholder="2027-06-05, 13:00, 45, 12"><?php echo esc_textarea(implode("\n", $lines)); ?></textarea>
+            <textarea name="schedule" rows="8" maxlength="12000" aria-describedby="c365-schedule-format" placeholder="2027-06-05, 13:00, 45, 8, 123"><?php echo esc_textarea(implode("\n", $lines)); ?></textarea>
         </label>
-        <p id="c365-schedule-format">1行に「開催日 YYYY-MM-DD, 出航時刻 HH:MM, 所要時間（分）, 定員（名）」を入力します。日付を変えて複数日を登録できます。</p>
-        <p>予約履歴のある枠は削除・所要時間の変更・定員の削減ができません。受付は出航30分前に締め切ります。</p>
+        <p id="c365-schedule-format">船1隻につき1行で「開催日 YYYY-MM-DD, 出航時刻 HH:MM, 所要時間（分）, その船の定員（名）, 船舶ID」を入力してください。同時に出る船は日時と所要時間をそろえ、定員と船舶IDをそれぞれ入力します。</p>
+        <p>登録済みの船舶ID</p>
+        <?php if ($vessels) : ?>
+            <ul><?php foreach ($vessels as $vessel) : ?>
+                <li><?php echo esc_html($vessel->ID . ' — ' . get_the_title($vessel)); ?></li>
+            <?php endforeach; ?></ul>
+        <?php else : ?>
+            <p>「使用船舶」から船を登録してください。</p>
+        <?php endif; ?>
+        <p>予約履歴のある枠は削除や所要時間の変更ができません。その枠で予約履歴のある船は取り外しや定員の削減ができません。</p>
         <label><input name="enabled" type="checkbox" value="1" <?php checked($settings['enabled']); ?>> 特別イベントの予約受付を有効にする</label>
         <?php if ($settings['invite']) : ?>
             <label><input name="rotate" type="checkbox" value="1"> 共有用URLを再発行する（以前のURLは無効になります）</label>
@@ -152,30 +208,42 @@ function c365_special_admin() {
 function c365_special_parse_schedule($input) {
     $lines = preg_split('/\R/', trim($input), -1, PREG_SPLIT_NO_EMPTY);
     $slots = array();
-    if (count($lines) > 120) { return new WP_Error('schedule', '出航枠は120件まで登録できます。'); }
     foreach ($lines as $index => $line) {
         if (trim($line) === '') { continue; }
         $fields = array_map('trim', explode(',', $line));
-        if (count($fields) === 4 && preg_match('/^[2-9][0-9]{3}-[0-9]{2}-[0-9]{2}$/D', $fields[0])
+        if (in_array(count($fields), array(4, 5), true) && preg_match('/^[2-9][0-9]{3}-[0-9]{2}-[0-9]{2}$/D', $fields[0])
             && preg_match('/^[0-9]{2}:[0-9]{2}$/D', $fields[1]) && ctype_digit($fields[2]) && ctype_digit($fields[3])) {
             $date = $fields[0] . 'T' . $fields[1];
             $start = DateTimeImmutable::createFromFormat('!Y-m-d\TH:i', $date, c365_tokyo());
             $minutes = (int) $fields[2];
             $capacity = (int) $fields[3];
-            if ($start && $start->format('Y-m-d\TH:i') === $date && !isset($slots[$date])
-                && $minutes >= 1 && $minutes <= 1440 && $capacity >= 1 && $capacity <= 999) {
-                $slots[$date] = array('minutes' => $minutes, 'capacity' => $capacity);
+            $vessel = isset($fields[4]) ? (int) $fields[4] : 0;
+            $valid_vessel = !isset($fields[4]) || (preg_match('/^[1-9][0-9]{0,17}$/D', $fields[4]) && get_post_type($vessel) === 'c365_vessel');
+            $slot = $slots[$date] ?? array('minutes' => $minutes, 'vessels' => array());
+            if ($start && $start->format('Y-m-d\TH:i') === $date && $valid_vessel
+                && $minutes >= 1 && $minutes <= 1440 && $capacity >= 1 && $capacity <= 999
+                && $slot['minutes'] === $minutes && !isset($slot['vessels'][$vessel])
+                && ($vessel ? !isset($slot['vessels'][0]) : !$slot['vessels'])) {
+                $slot['vessels'][$vessel] = $capacity;
+                $slots[$date] = $slot;
                 continue;
             }
         }
-        return new WP_Error('schedule', sprintf('%d行目の日時・所要時間・定員を確認してください。', $index + 1));
+        return new WP_Error('schedule', sprintf('%d行目の日時・所要時間・定員・船舶IDを確認してください。同じ枠に同じ船は登録できません。', $index + 1));
     }
+    if (count($slots) > 120) { return new WP_Error('schedule', '出航枠は120件まで登録できます。'); }
     ksort($slots);
-    $end = null;
+    $end_by_vessel = array();
+    $latest_end = 0;
     foreach ($slots as $date => $slot) {
         $start = (new DateTimeImmutable($date, c365_tokyo()))->getTimestamp();
-        if ($end !== null && $start < $end) { return new WP_Error('schedule', '同じイベント内の運航時間が重複しています。'); }
         $end = $start + $slot['minutes'] * MINUTE_IN_SECONDS;
+        foreach (array_keys($slot['vessels']) as $vessel) {
+            $previous_end = $vessel ? max($end_by_vessel[$vessel] ?? 0, $end_by_vessel[0] ?? 0) : $latest_end;
+            if ($start < $previous_end) { return new WP_Error('schedule', '同じ船の運航時間が重複しています。'); }
+            $end_by_vessel[$vessel] = $end;
+        }
+        $latest_end = max($end, $latest_end);
     }
     return $slots;
 }
@@ -192,6 +260,7 @@ add_action('admin_post_c365_save_special', function () {
 });
 
 function c365_special_save($id, $input) {
+    global $wpdb;
     $title = c365_string($input, 'title', 160);
     $description = is_string($input['description'] ?? null) ? sanitize_textarea_field(mb_substr($input['description'], 0, 6000)) : '';
     $price = c365_string($input, 'price', 12);
@@ -220,9 +289,19 @@ function c365_special_save($id, $input) {
         foreach ($previous['slots'] as $slot_id => $slot) {
             $date = get_post_meta($slot_id, '_c365_date', true);
             $replacement = $schedule[$date] ?? null;
-            if (c365_has_reservations($slot_id)
-                && (!$replacement || $replacement['minutes'] !== $slot['minutes'] || $replacement['capacity'] < $slot['capacity'])) {
-                return new WP_Error('booked', '予約履歴のある枠は削除・所要時間の変更・定員の削減ができません。');
+            $booked_vessels = $wpdb->get_col($wpdb->prepare('SELECT DISTINCT vessel_id FROM ' . c365_table()
+                . " WHERE event_id=%d AND status<>'sandbox_deleted'", $slot_id));
+            if ($wpdb->last_error) { return new WP_Error('save', '予約履歴を確認できませんでした。もう一度お試しください。'); }
+            if ($booked_vessels) {
+                if (!$replacement || $replacement['minutes'] !== $slot['minutes']) {
+                    return new WP_Error('booked', '予約履歴のある枠は削除・所要時間の変更ができません。');
+                }
+                $old_vessels = c365_special_slot_vessels($slot);
+                foreach ($booked_vessels as $vessel) {
+                    if (!isset($replacement['vessels'][$vessel]) || $replacement['vessels'][$vessel] < ($old_vessels[$vessel] ?? 0)) {
+                        return new WP_Error('booked', '予約履歴のある船は取り外し・定員の削減ができません。');
+                    }
+                }
             }
             if ($replacement) {
                 $slots[$date] = $slot_id;
