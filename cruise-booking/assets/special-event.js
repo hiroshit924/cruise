@@ -7,6 +7,8 @@
     const days = Array.from(form.querySelectorAll('[data-event-day]'));
     const times = Array.from(form.querySelectorAll('[data-event-times]'));
     const details = form.querySelector('[data-event-details]');
+    const codeField = form.querySelector('[data-special-code]');
+    const specialCode = form.elements.special_code;
     const passengers = form.elements.passenger_count;
     const button = form.querySelector('button[type="submit"]');
     const status = document.querySelector('#event-status');
@@ -18,6 +20,10 @@
         const departure = form.querySelector('input[name="event"]:checked:not(:disabled)');
         details.hidden = !departure;
         button.disabled = submitting || !departure;
+        const needsCode = departure?.dataset.inviteOnly === '1';
+        codeField.hidden = !needsCode;
+        specialCode.disabled = !needsCode;
+        specialCode.required = needsCode;
         if (departure) passengers.max = departure.dataset.groupLimit;
     }
 
@@ -68,11 +74,15 @@
             panel.hidden = panel.dataset.eventTimes !== day.dataset.eventDay;
             panel.disabled = panel.hidden;
         }
+        specialCode.value = '';
         status.textContent = '';
         updateSelectedDeparture();
     });
     form.addEventListener('change', event => {
-        if (event.target.name === 'event') updateSelectedDeparture();
+        if (event.target.name === 'event') {
+            specialCode.value = '';
+            updateSelectedDeparture();
+        }
     });
     updateSelectedDeparture();
 

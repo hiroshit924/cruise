@@ -19,6 +19,13 @@
     padding: 0 6px;
     font-weight: 600;
 }
+.c365-invite-mark {
+    padding: 2px 6px;
+    margin-inline-start: 4px;
+    border-radius: 4px;
+    background: #fff1d6;
+    color: #703600;
+}
 .c365-schedule-fields {
     display: grid;
     align-items: end;
@@ -40,6 +47,15 @@
 .c365-schedule-fields select {
     width: 100%;
     min-width: 0;
+}
+.c365-schedule-invite-code {
+    padding: 0 12px;
+    border-inline-start: 3px solid #2271b1;
+}
+.vc-admin-form .c365-schedule-invite-code input[readonly] {
+    display: block;
+    max-width: 18rem;
+    font-family: monospace;
 }
 .c365-schedule-actions {
     display: flex;

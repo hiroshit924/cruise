@@ -73,6 +73,7 @@ function c365_public_error_message($code, $message) {
         'nonce' => 'Reload the page and try again.',
         'size' => 'The submission is too large.',
         'closed' => 'This departure is closed to bookings.',
+        'special_code' => 'Check the special booking code for this departure.',
         'price_missing' => 'Contact us to confirm the price.',
         'full' => 'This departure is sold out. Please choose another time.',
         'price_changed' => 'The price changed. Please review it before booking.',

@@ -85,6 +85,7 @@ $selected_day = $first_available ?? array_key_first($days);
                                         <?php foreach ($day['slots'] as $id => $slot) : ?>
                                             <label class="special-time" <?php if (!$slot['group_limit']) { echo 'data-sold-out'; } ?>>
                                                 <input type="radio" name="event" value="<?php echo esc_attr($id); ?>"
+                                                    data-invite-only="<?php echo $slot['invite_only'] ? '1' : '0'; ?>"
                                                     data-group-limit="<?php echo esc_attr($slot['group_limit']); ?>" <?php disabled($slot['group_limit'], 0); ?> required>
                                                 <span class="special-time-clock">
                                                     <strong><?php echo esc_html(c365_date('H:i', $slot['start'])); ?></strong>
@@ -94,7 +95,9 @@ $selected_day = $first_available ?? array_key_first($days);
                                                     echo esc_html($slot['group_limit']
                                                         ? sprintf('残り%d席・1組最大%d名', $slot['remaining'], $slot['group_limit'])
                                                         : '満席');
-                                                ?></span>
+                                                ?><?php if ($slot['invite_only']) : ?>
+                                                    <span class="special-time-invite">特別ご招待枠</span>
+                                                <?php endif; ?></span>
                                             </label>
                                         <?php endforeach; ?>
                                     </fieldset>
@@ -103,6 +106,9 @@ $selected_day = $first_available ?? array_key_first($days);
                         </div>
                         <div class="special-event-details" data-event-details hidden>
                             <h3>お客様情報</h3>
+                            <label class="special-code-field" data-special-code hidden>特別予約コード
+                                <input name="special_code" type="text" maxlength="32" autocomplete="off" autocapitalize="characters" spellcheck="false" disabled>
+                            </label>
                             <label class="special-passengers">乗船人数
                                 <input name="passenger_count" type="number" inputmode="numeric" min="1" max="999" value="1" required>
                             </label>

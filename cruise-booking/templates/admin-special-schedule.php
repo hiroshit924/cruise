@@ -31,9 +31,12 @@ $render_boat = static function ($selected_vessel, $capacity, $priority = C365_SP
 };
 
 $render_departure = static function ($departure) use ($render_boat, $vessels) {
+    $invite_code = $departure['invite_code'] ?? '';
     ?>
     <fieldset class="c365-schedule-departure" data-c365-departure>
-        <legend data-c365-legend>出航枠</legend>
+        <legend><span data-c365-legend>出航枠</span>
+            <span class="c365-invite-mark" data-c365-invite-mark <?php echo $invite_code === '' ? 'hidden' : ''; ?>>特別ご招待枠</span>
+        </legend>
         <div class="c365-schedule-fields c365-schedule-times">
             <label>開催日
                 <input type="date" min="2000-01-01" max="9999-12-31" data-c365-date required value="<?php echo esc_attr($departure['date']); ?>">
@@ -48,6 +51,17 @@ $render_departure = static function ($departure) use ($render_boat, $vessels) {
         <div data-c365-boats>
             <?php foreach ($departure['vessels'] as $id => $capacity) { $render_boat($id, $capacity, $departure['priorities'][$id] ?? C365_SPECIAL_MAX_PRIORITY); } ?>
         </div>
+        <label class="c365-schedule-invite"><input type="checkbox" data-c365-invite-only <?php checked($invite_code !== ''); ?>> 特別ご招待枠</label>
+        <div class="c365-schedule-invite-code" data-c365-invite-details <?php echo $invite_code === '' ? 'hidden' : ''; ?>>
+            <?php if ($invite_code !== '') : ?>
+                <label>特別予約コード
+                    <input type="text" value="<?php echo esc_attr($invite_code); ?>" readonly autocomplete="off">
+                </label>
+                <label><input type="checkbox" data-c365-rotate-code> 保存時にコードを再発行する</label>
+            <?php else : ?>
+                <p>保存すると、この出航枠の特別予約コードが発行されます。</p>
+            <?php endif; ?>
+        </div>
         <div class="c365-schedule-actions">
             <button type="button" class="button" data-c365-add-boat <?php disabled(!$vessels); ?>>船を追加</button>
             <button type="button" class="button c365-remove-departure" data-c365-remove-departure>この出航枠を削除</button>
@@ -60,6 +74,7 @@ $render_departure = static function ($departure) use ($render_boat, $vessels) {
     <h3 id="c365-special-schedule-title">出航スケジュール（日本時間）</h3>
     <p>同じ時刻に出航する船は、1つの出航枠に追加してください。保存した開催日は通常の出航枠の新規予約受付を終日停止します。</p>
     <p id="c365-priority-help">1組全員が乗れる船のうち、優先度の数値が小さい船から割り当てます。同じ優先度の船は空席が少ない方から埋めます。</p>
+    <p>特別ご招待枠を予約するには、共有URLと出航枠ごとの特別予約コードが必要です。</p>
     <?php if (!$vessels) : ?>
         <p><a href="<?php echo esc_url(admin_url('post-new.php?post_type=c365_vessel')); ?>">使用船舶を登録</a>すると、出航枠に船を追加できます。</p>
     <?php endif; ?>

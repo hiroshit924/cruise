@@ -90,9 +90,15 @@ function c365_special_slot_choices($settings, $exclude_booking = 0) {
         $seats = c365_special_seats_by_vessel($id, $start, $slot, $exclude_booking);
         $slots[$id] = array('label' => c365_date('Y年n月j日 H:i', $start) . '〜' . $time,
             'start' => $start, 'arrival' => $time,
+            'invite_only' => !empty($slot['invite_code']),
             'remaining' => array_sum($seats), 'group_limit' => $seats ? max($seats) : 0);
     }
     return $slots;
+}
+
+function c365_special_code_matches($slot, $submitted) {
+    $code = $slot['invite_code'] ?? '';
+    return $code === '' || (is_string($submitted) && hash_equals($code, strtoupper(trim($submitted))));
 }
 
 function c365_special_slot_vessels($slot) {
@@ -189,7 +195,7 @@ function c365_special_admin() {
         $date_time = explode('T', get_post_meta($slot_id, '_c365_date', true), 2);
         $departures[] = array('date' => $date_time[0], 'time' => $date_time[1] ?? '',
             'minutes' => $slot['minutes'], 'vessels' => c365_special_slot_vessels($slot),
-            'priorities' => $slot['priorities'] ?? array());
+            'priorities' => $slot['priorities'] ?? array(), 'invite_code' => $slot['invite_code'] ?? '');
     }
     ?>
     <p><a class="button" href="<?php echo esc_url(c365_special_admin_url()); ?>">特別イベントを追加</a></p>
@@ -280,7 +286,8 @@ function c365_special_parse_schedule($input) {
             $capacities[$vessel] = (int) $capacity;
             $priorities[$vessel] = (int) $priority;
         }
-        $slots[$date] = array('minutes' => (int) $duration, 'vessels' => $capacities, 'priorities' => $priorities);
+        $slots[$date] = array('minutes' => (int) $duration, 'vessels' => $capacities, 'priorities' => $priorities,
+            'invite_only' => ($row->invite_only ?? false) === true, 'rotate_code' => ($row->rotate_code ?? false) === true);
     }
     ksort($slots);
     $end_by_vessel = array();
@@ -376,6 +383,11 @@ function c365_special_save($id, $input) {
                 $created[] = $slot_id;
                 if (!add_post_meta($slot_id, '_c365_date', $date, true)) { return $error; }
             }
+            if ($slot['invite_only']) {
+                $code = $previous['slots'][$slot_id]['invite_code'] ?? '';
+                $slot['invite_code'] = ($code === '' || $slot['rotate_code']) ? strtoupper(bin2hex(random_bytes(8))) : $code;
+            }
+            unset($slot['invite_only'], $slot['rotate_code']);
             $saved_slots[$slot_id] = $slot;
         }
         $token = $previous['invite'];

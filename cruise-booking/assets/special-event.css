@@ -181,6 +181,8 @@ footer { padding-top: 1.25rem; }
 .special-time-clock strong { font-size: 1.12rem; }
 .special-time-clock span, .special-time-seats { font-size: .82rem; }
 .special-time-seats { text-align: right; }
+.special-time-invite { display: block; color: #8d3c16; font-weight: 700; }
+.special-code-field { max-width: 22rem; }
 .special-event-details {
     display: grid;
     gap: .95rem;

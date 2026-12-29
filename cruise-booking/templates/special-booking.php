@@ -6,6 +6,8 @@ $nonce = wp_create_nonce($nonce_action);
 $departure = c365_date('Y年n月j日 H:i', strtotime($booking->departure_at . ' UTC'));
 $arrival = c365_date('Y年n月j日 H:i', strtotime($booking->arrival_at . ' UTC'));
 $vessel = c365_booking_vessel_name($booking);
+$invite_targets = array_filter($slots, static function ($slot) { return $slot['invite_only'] && $slot['group_limit']; });
+unset($invite_targets[$booking->event_id]);
 ?>
 <!doctype html>
 <html lang="ja">
@@ -54,12 +56,17 @@ $vessel = c365_booking_vessel_name($booking);
                         <select name="departure" required>
                             <?php foreach ($slots as $id => $slot) : ?>
                             <option value="<?php echo esc_attr($id); ?>" <?php selected($id, (int) $booking->event_id); ?> <?php disabled($slot['remaining'], 0); ?>>
-                                <?php echo esc_html(c365_special_slot_option($slot)); ?>
+                                <?php echo esc_html(c365_special_slot_option($slot) . ($slot['invite_only'] ? '・特別ご招待枠' : '')); ?>
                             </option>
                             <?php endforeach; ?>
                         </select>
                     </label>
                     <label>乗船人数 <input name="passengers" type="number" min="1" max="999" required value="<?php echo esc_attr($booking->passenger_count); ?>"></label>
+                    <?php if ($invite_targets) : ?>
+                        <label>特別予約コード（特別ご招待枠に変更する場合）
+                            <input name="special_code" type="text" maxlength="32" autocomplete="off" autocapitalize="characters" spellcheck="false">
+                        </label>
+                    <?php endif; ?>
                     <button type="submit">変更を確定する</button>
                 </form>
             </section>
